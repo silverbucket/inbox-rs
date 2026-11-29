@@ -16,6 +16,8 @@ vi.mock('../lib/stores', async () => {
     connected: writable(false),
     collections: writable({}),
     groups: writable({}),
+    items: writable({}),
+    restoring: writable(false),
     userSettings: writable({}),
     deleteItem: vi.fn().mockResolvedValue(undefined),
     moveItemToCollection,
@@ -122,6 +124,57 @@ describe('ViewCardModal actions menu', () => {
     expect(host.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(onclose).not.toHaveBeenCalled();
+  });
+
+  it('opens the reading view over the card and Escape closes only it', async () => {
+    render();
+    const trigger = host.querySelector(
+      '[aria-label="Read full screen"]',
+    ) as HTMLButtonElement;
+    trigger.click();
+    flushSync();
+
+    const reader = host.querySelector('.reader') as HTMLElement;
+    expect(reader.querySelector('.reader-title')?.textContent).toBe(
+      'Keyboard-accessible actions',
+    );
+    expect(reader.textContent).toContain('Test body');
+    // The card behind it is out of reach while reading.
+    expect((host.querySelector('.overlay') as HTMLElement).inert).toBe(true);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await tick();
+    flushSync();
+
+    expect(host.querySelector('.reader')).toBeNull();
+    expect(onclose).not.toHaveBeenCalled();
+    expect((host.querySelector('.overlay') as HTMLElement).inert).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('reads the text as typed, before it has been saved', async () => {
+    render();
+    const title = host.querySelector(
+      'textarea[aria-label="Title"]',
+    ) as HTMLTextAreaElement;
+    title.value = 'Renamed just now';
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    (
+      host.querySelector('[aria-label="Read full screen"]') as HTMLButtonElement
+    ).click();
+    flushSync();
+    expect(host.querySelector('.reader-title')?.textContent).toBe(
+      'Renamed just now',
+    );
+  });
+
+  it('offers no reading view for a card with no text', () => {
+    render({ ...item, body: '   ' } as InboxItem);
+    expect(host.querySelector('[aria-label="Read full screen"]')).toBeNull();
   });
 
   it('keeps Shift+Tab on the actions trigger instead of traversing twice', async () => {

@@ -31,7 +31,11 @@
   import ImageView from './view-card/ImageView.svelte';
   import AudioView from './view-card/AudioView.svelte';
   import DocumentView from './view-card/DocumentView.svelte';
-  import CardInlineEditor, { type SaveStatus } from './CardInlineEditor.svelte';
+  import CardInlineEditor, {
+    type CardText,
+    type SaveStatus,
+  } from './CardInlineEditor.svelte';
+  import NoteReader from './NoteReader.svelte';
 
   let {
     item,
@@ -70,6 +74,19 @@
   let discardEdits = $state<() => void>(() => {});
   let takeEdits = $state<() => Promise<InboxItem>>(async () => item);
   let closing = $state(false);
+
+  // Reading view: the card's text alone, filling the screen. It reads the
+  // editor's live text, so a line typed a moment ago is already in it.
+  let cardText = $state<CardText>({ title: '', body: '' });
+  let showReader = $state(false);
+  let readerTrigger = $state<HTMLButtonElement>();
+  const canRead = $derived(cardText.body.trim().length > 0);
+
+  async function closeReader() {
+    showReader = false;
+    await tick();
+    readerTrigger?.focus();
+  }
 
   const saveLabel = $derived(
     saveStatus === 'saving'
@@ -474,6 +491,8 @@
     }
     if (e.key !== 'Escape') return;
     if (showDelete || showPicker || showSchedule || showCalendarSheet || calendarPickerOpen) return;
+    // The reading view closes itself; Escape there returns to this card.
+    if (showReader) return;
     if (showActions) {
       closeActions(true);
       return;
@@ -566,7 +585,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="overlay" onclick={handleOverlayClick}>
+<div class="overlay" inert={showReader} onclick={handleOverlayClick}>
   <div
     class="modal"
     role="dialog"
@@ -632,6 +651,23 @@
         <button type="button" class="schedule-trigger" aria-label="Schedule item" title="Plan or schedule this item" onclick={() => void openSchedule()}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>When…
         </button>
+        {#if canRead}
+          <button
+            bind:this={readerTrigger}
+            type="button"
+            class="icon-btn read-trigger"
+            title="Read full screen"
+            aria-label="Read full screen"
+            onclick={() => { closeActions(); showReader = true; }}
+          >
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+        {/if}
         <div class="header-actions">
           <button
             bind:this={actionsTrigger}
@@ -734,6 +770,7 @@
         bind:retry={retrySave}
         bind:discard={discardEdits}
         bind:takeEdits
+        bind:text={cardText}
         onfetchurlpreview={noteBookmarkUrl ? convertNoteToBookmark : undefined}
         fetchingUrlPreview={convertingBookmark}
       >
@@ -1016,6 +1053,14 @@
     {/if}
   </div>
 </div>
+
+{#if showReader}
+  <NoteReader
+    title={cardText.title}
+    body={cardText.body}
+    onclose={() => void closeReader()}
+  />
+{/if}
 
 <style>
   .overlay {
