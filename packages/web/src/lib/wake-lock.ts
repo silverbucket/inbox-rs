@@ -89,6 +89,9 @@ export function createScreenWakeLock(
     if (!wanted || !visible()) return;
     void acquire().then((held) => {
       if (held || !wanted) return;
+      // Hidden again before the lock came through: that isn't a refusal,
+      // and the next return to the page tries again.
+      if (!visible()) return;
       wanted = false;
       onlost();
     });

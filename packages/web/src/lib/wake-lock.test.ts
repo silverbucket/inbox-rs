@@ -147,6 +147,29 @@ describe('createScreenWakeLock', () => {
     lock.destroy();
   });
 
+  it('keeps trying when the page is hidden again before the lock comes back', async () => {
+    const fake = fakeEnv();
+    const onlost = vi.fn();
+    const lock = createScreenWakeLock(onlost, fake.env);
+    await lock.set(true);
+
+    // Back for an instant, then away again: the browser rejects the request.
+    fake.setVisibility('hidden');
+    fake.state.refuse = true;
+    fake.setVisibility('visible');
+    fake.setVisibility('hidden');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    // Let the rejected request settle completely before judging it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onlost).not.toHaveBeenCalled();
+
+    fake.state.refuse = false;
+    fake.setVisibility('visible');
+    await vi.waitFor(() => expect(fake.locks).toHaveLength(2));
+    expect(fake.locks[1].released).toBe(false);
+    lock.destroy();
+  });
+
   it('asks once when turned on twice in a row', async () => {
     const fake = fakeEnv();
     const lock = createScreenWakeLock(() => {}, fake.env);

@@ -46,7 +46,8 @@
         if (!stale) html = rendered;
       })
       .catch(() => {
-        // The plain text below stays up.
+        // Fall back to the plain text rather than leave an older render up.
+        if (!stale) html = '';
       });
     return () => {
       stale = true;
