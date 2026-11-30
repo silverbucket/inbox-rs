@@ -209,6 +209,32 @@ const InboxModule = {
     privateClient.declareType('collection-group', collectionGroupSchema);
     privateClient.declareType('calendar-account', calendarAccountSchema);
 
+    /**
+     * Delete a binary. `remove` works through the local cache and skips a
+     * path this device has never read or written (`Cannot delete
+     * non-existing node`), which would leave a file stored by another
+     * device on the server with nothing pointing at it. Such a file is
+     * deleted on the server directly. Offline, there is no direct delete;
+     * the cache remove is still attempted.
+     */
+    async function removeStoredFile(path: string): Promise<void> {
+      const cached = (await privateClient.getFile(path, false)) as
+        | { data?: unknown }
+        | undefined;
+      const remote = privateClient.storage?.remote;
+      if (cached?.data === undefined && remote?.connected) {
+        const { statusCode } = await remote.delete(
+          privateClient.makePath(path),
+        );
+        // 404: already gone, which is what was asked for.
+        if (statusCode && statusCode >= 400 && statusCode !== 404) {
+          throw new Error(`Deleting ${path} failed: HTTP ${statusCode}`);
+        }
+        return;
+      }
+      await privateClient.remove(path);
+    }
+
     return {
       exports: {
         async getAll(): Promise<Record<string, InboxItem>> {
@@ -310,41 +336,22 @@ const InboxModule = {
         },
 
         async remove(id: string, item?: InboxItem): Promise<void> {
-          // Metadata first, then the binary. If the second call fails
+          // Metadata first, then the binary. If a file delete fails
           // (network drop mid-operation), the failure mode is an orphaned,
           // invisible file — harmless and reclaimable. The previous order
           // (file first) could strand an item whose file was already gone:
           // a permanently broken card in every client.
           await privateClient.remove(`items/${id}`);
           if (item && 'filePath' in item && item.filePath) {
-            await privateClient.remove(item.filePath);
+            await removeStoredFile(item.filePath);
           }
           if (item && 'thumbPath' in item && item.thumbPath) {
-            await privateClient.remove(item.thumbPath);
+            await removeStoredFile(item.thumbPath);
           }
         },
 
         async removeFile(path: string): Promise<void> {
-          // An app may cache files only once this device has read or
-          // written them (the web app does). `remove` works through that
-          // cache and silently skips a path it holds no copy of, which
-          // would leave a file stored by another device on the server for
-          // good. Such a file is deleted on the server directly.
-          const cached = (await privateClient.getFile(path, false)) as
-            | { data?: unknown }
-            | undefined;
-          const remote = privateClient.storage?.remote;
-          if (cached?.data === undefined && remote?.connected) {
-            const { statusCode } = await remote.delete(
-              privateClient.makePath(path),
-            );
-            // 404: already gone, which is what was asked for.
-            if (statusCode && statusCode >= 400 && statusCode !== 404) {
-              throw new Error(`Deleting ${path} failed: HTTP ${statusCode}`);
-            }
-            return;
-          }
-          await privateClient.remove(path);
+          await removeStoredFile(path);
         },
 
         async getFile(
