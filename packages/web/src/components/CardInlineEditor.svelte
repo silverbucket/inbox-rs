@@ -16,6 +16,10 @@
   import MarkdownContentField from './add-entry/MarkdownContentField.svelte';
 
   export type SaveStatus = 'saved' | 'pending' | 'saving' | 'error' | 'restored';
+  export interface CardText {
+    title: string;
+    body: string;
+  }
 
   let {
     item,
@@ -24,6 +28,7 @@
     retry = $bindable<() => void>(() => {}),
     discard = $bindable<() => void>(() => {}),
     takeEdits = $bindable<() => Promise<InboxItem>>(async () => item),
+    text = $bindable<CardText>({ title: '', body: '' }),
     onfetchurlpreview = undefined,
     fetchingUrlPreview = false,
     children,
@@ -44,6 +49,8 @@
      * Call `retry` if that write fails.
      */
     takeEdits?: () => Promise<InboxItem>;
+    /** The title and body as typed, saved or not — for read-only views. */
+    text?: CardText;
     onfetchurlpreview?: () => void;
     fetchingUrlPreview?: boolean;
     children?: Snippet;
@@ -233,6 +240,10 @@
         syncedDraft = structuredClone(next);
       }
     });
+  });
+
+  $effect.pre(() => {
+    text = { title: draft.title, body: draft.body ?? '' };
   });
 
   const hasBody = $derived(
