@@ -214,8 +214,10 @@ const InboxModule = {
      * path this device has never read or written (`Cannot delete
      * non-existing node`), which would leave a file stored by another
      * device on the server with nothing pointing at it. Such a file is
-     * deleted on the server directly. Offline, there is no direct delete;
-     * the cache remove is still attempted.
+     * deleted on the server directly, and a failure there is thrown.
+     * `remote.connected` says an account is configured, not that the server
+     * can be reached, so that includes being offline. With no account there
+     * is no server to ask; the cache remove is still attempted.
      */
     async function removeStoredFile(path: string): Promise<void> {
       const cached = (await privateClient.getFile(path, false)) as
@@ -336,17 +338,28 @@ const InboxModule = {
         },
 
         async remove(id: string, item?: InboxItem): Promise<void> {
-          // Metadata first, then the binary. If a file delete fails
-          // (network drop mid-operation), the failure mode is an orphaned,
-          // invisible file — harmless and reclaimable. The previous order
-          // (file first) could strand an item whose file was already gone:
-          // a permanently broken card in every client.
+          // Metadata first, then the binaries. The card is gone once its
+          // item is, so a binary that cannot be deleted (offline, a server
+          // error) is logged and does not fail the removal. That leaves an
+          // orphaned, invisible file — harmless and reclaimable. The
+          // previous order (file first) could strand an item whose file was
+          // already gone: a permanently broken card in every client.
           await privateClient.remove(`items/${id}`);
-          if (item && 'filePath' in item && item.filePath) {
-            await removeStoredFile(item.filePath);
-          }
-          if (item && 'thumbPath' in item && item.thumbPath) {
-            await removeStoredFile(item.thumbPath);
+          const paths = [
+            item && 'filePath' in item ? item.filePath : undefined,
+            item && 'thumbPath' in item ? item.thumbPath : undefined,
+          ];
+          for (const path of paths) {
+            if (!path) continue;
+            try {
+              await removeStoredFile(path);
+            } catch (error) {
+              console.error(
+                "[inbox] could not delete a removed card's file:",
+                path,
+                error,
+              );
+            }
           }
         },
 

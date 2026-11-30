@@ -91,23 +91,46 @@ describe('inbox remove', () => {
 
   it('treats a file the server no longer has as deleted', async () => {
     env.remoteDelete.mockResolvedValueOnce({ statusCode: 404 });
-    env.remoteDelete.mockResolvedValueOnce({ statusCode: 404 });
 
-    await expect(env.inbox.remove(image.id, image)).resolves.toBeUndefined();
+    // Through `removeFile`, which would reject: `remove` logs a failure.
+    await expect(
+      env.inbox.removeFile('files/orphan.png'),
+    ).resolves.toBeUndefined();
   });
 
-  it('reports a failed server delete and still removes the card first', async () => {
+  it('removes the card and still tries the thumbnail when the original cannot be deleted', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     env.remoteDelete.mockResolvedValueOnce({ statusCode: 500 });
 
-    await expect(env.inbox.remove(image.id, image)).rejects.toThrow(
+    await expect(env.inbox.remove(image.id, image)).resolves.toBeUndefined();
+
+    expect(env.remove).toHaveBeenCalledWith('items/img-1');
+    expect(env.remoteDelete).toHaveBeenCalledTimes(2);
+    expect(env.remoteDelete).toHaveBeenLastCalledWith(
+      '/inbox/files/img-1.thumb.jpg',
+    );
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(String(logged.mock.calls[0][2])).toContain(
       'Deleting files/img-1.jpg failed: HTTP 500',
     );
-    expect(env.remove).toHaveBeenCalledWith('items/img-1');
-    // The thumbnail is not attempted once the original's delete has failed.
-    expect(env.remoteDelete).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
   });
 
-  it('falls back to the cache when offline, where a direct delete is impossible', async () => {
+  it('removes the card when the network is down, where `connected` stays true', async () => {
+    // `remote.connected` means an account is configured, not that the server
+    // can be reached: offline, the direct delete is attempted and rejects.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    env.remoteDelete.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(env.inbox.remove(image.id, image)).resolves.toBeUndefined();
+
+    expect(env.remove.mock.calls.map((c) => c[0])).toEqual(['items/img-1']);
+    expect(env.remoteDelete).toHaveBeenCalledTimes(2);
+    expect(logged).toHaveBeenCalledTimes(2);
+    logged.mockRestore();
+  });
+
+  it('falls back to the cache with no account connected, where there is no server to ask', async () => {
     env = fakeClient(false);
 
     await env.inbox.remove(image.id, image);
@@ -125,6 +148,14 @@ describe('inbox remove', () => {
 
     expect(env.remoteDelete).toHaveBeenCalledWith('/inbox/files/orphan.png');
     expect(env.remove).not.toHaveBeenCalled();
+  });
+
+  it('reports a lone file that could not be deleted', async () => {
+    env.remoteDelete.mockResolvedValueOnce({ statusCode: 500 });
+
+    await expect(env.inbox.removeFile('files/orphan.png')).rejects.toThrow(
+      'Deleting files/orphan.png failed: HTTP 500',
+    );
   });
 
   it('does not look for a file on a card that has none', async () => {
