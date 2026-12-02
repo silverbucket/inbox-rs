@@ -400,3 +400,41 @@ describe('runSaveNote', () => {
     }
   });
 });
+
+describe('runSavePage article copy', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    });
+  });
+
+  it('reports how many words of article text were kept', async () => {
+    const result = await runSavePage({
+      rs: makeRS(),
+      ...basePageParams,
+      readArticle: async () => ({
+        title: 'Article',
+        markdown: 'Text.',
+        words: 512,
+      }),
+    });
+    expect(result).toEqual({ ok: true, articleWords: 512 });
+  });
+
+  it('never reads the article of a direct image page', async () => {
+    mockSendMessage.mockResolvedValue({ ok: true, mimeType: 'image/png' });
+    const readArticle = vi.fn(async () => null);
+    const result = await runSavePage({
+      rs: makeRS(),
+      ...basePageParams,
+      pageUrl: 'https://example.com/photo.png',
+      isDirectImage: true,
+      readArticle,
+    });
+    expect(result).toEqual({ ok: true });
+    expect(readArticle).not.toHaveBeenCalled();
+  });
+});

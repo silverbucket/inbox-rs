@@ -21,7 +21,7 @@ import { todayStart } from './now';
 import { consumeFreshAuthorization } from './oauth-state';
 import { applyPlan, clearPlan, moveItemToDay, type Plan } from './plan';
 import { createRestoring, hasStoredSession } from './restoring';
-import rs, { fetchFileBlobUrl } from './rs';
+import rs, { fetchFileBlobUrl, fetchFileText } from './rs';
 import {
   clearSchedule,
   compareByDueTime,
@@ -1162,6 +1162,24 @@ async function resolveFileBlobUrl(
     }
   }
   return null;
+}
+
+/**
+ * A bookmark's saved article copy, as markdown. Null when it cannot be read.
+ * Like the binaries above: the remote when connected, otherwise (or when the
+ * remote has no such file yet) this device's cache.
+ */
+export async function loadArticleText(path: string): Promise<string | null> {
+  if (!path) return null;
+  if (get(connected)) {
+    const text = await fetchFileText(path);
+    if (text !== null) return text;
+  }
+  try {
+    return (await getInbox()?.getTextFile(path)) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

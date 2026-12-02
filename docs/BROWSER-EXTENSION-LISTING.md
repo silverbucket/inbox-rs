@@ -41,7 +41,11 @@ organize them at https://inbox.5apps.com using the same storage account.
 
 - **Save Page:** review or edit the page title and URL, optionally add a note,
   then click **Save Page**. Page metadata and an available preview image may be
-  included. This saves a bookmark, not a complete offline copy of the website.
+  included. When the page is an article, its text is kept with the bookmark so
+  it can be read in the web app later; the popup then also shows **Article
+  text saved**. Turn this off with **Keep the text of saved articles** in the
+  web app's link settings. This saves a bookmark and the article's text, not a
+  complete offline copy of the website.
 - **Quick Note:** select the **Quick Note** tab, enter your note and an optional
   title, then click **Save Note**.
 - **Images:** on a direct image URL, the popup offers **Save Image**. You can also
@@ -83,8 +87,9 @@ https://github.com/remotestorage/armadietto.
 
 ### Permissions
 
-Website access supports page metadata, fetching selected images, remoteStorage
-discovery, and sending saved content to the storage provider you choose. Context
+Website access supports page metadata, reading the text of an article on a
+page you save, fetching selected images, remoteStorage discovery, and sending
+saved content to the storage provider you choose. Context
 menus provide the right-click save actions. Notifications tell you when a
 right-click save fails, since the toolbar badge is hidden while the icon is
 unpinned; successful saves don't notify. Local extension storage remembers

@@ -13,6 +13,7 @@ import {
   collections,
   groups,
   items,
+  loadArticleText,
   runForItem,
   userSettings,
 } from './stores';
@@ -39,6 +40,8 @@ export interface ImportProgress {
   current: number;
   total: number;
 }
+
+const ARTICLE_MIME_TYPE = 'text/markdown';
 
 function getInbox() {
   return rs.inbox;
@@ -95,6 +98,19 @@ export async function exportToZipBytes(
     } catch (_e) {
       failedFiles.push(filePath);
     }
+  }
+
+  // Saved article copies are text files a bookmark points at by a second
+  // path. They are read as text: `getFile` is for binaries.
+  for (const item of Object.values(allItems)) {
+    if (item.type !== 'bookmark' || !item.articlePath) continue;
+    const text = await loadArticleText(item.articlePath);
+    if (text === null) {
+      failedFiles.push(item.articlePath);
+      continue;
+    }
+    zipData[`files/${item.articlePath}`] = strToU8(text);
+    filesManifest[item.articlePath] = { mimeType: ARTICLE_MIME_TYPE };
   }
 
   if (failedFiles.length > 0) {
@@ -233,7 +249,37 @@ export async function importFromZipBytes(
         ) as ArrayBuffer;
       }
     }
-    await runForItem(item.id, () => inbox.store(item, fileData));
+    const articleBytes =
+      item.type === 'bookmark' && item.articlePath
+        ? unzipped[`files/${item.articlePath}`]
+        : undefined;
+    await runForItem(item.id, async () => {
+      if (item.type !== 'bookmark' || !item.articlePath) {
+        await inbox.store(item, fileData);
+        return;
+      }
+      if (!articleBytes) {
+        // The archive has no such file. A pointer to nothing would offer an
+        // article that cannot open, and fail every later export.
+        const {
+          articlePath: _path,
+          articleWords: _words,
+          articleSavedAt: _savedAt,
+          ...plain
+        } = item;
+        await inbox.store(plain, fileData);
+        return;
+      }
+      await inbox.storeFile(
+        item.articlePath,
+        ARTICLE_MIME_TYPE,
+        articleBytes.buffer.slice(
+          articleBytes.byteOffset,
+          articleBytes.byteOffset + articleBytes.byteLength,
+        ) as ArrayBuffer,
+      );
+      await inbox.store(item, fileData);
+    });
     restored++;
     onProgress?.({
       phase: 'restoring',

@@ -43,3 +43,26 @@ describe('content metadata on reddit.com', () => {
     );
   });
 });
+
+describe('page html for the article copy', () => {
+  function getPageHtml(): { html: string; baseUrl: string } | null {
+    let result: unknown;
+    listener({ type: 'get-page-html' }, {}, (value) => (result = value));
+    return result as { html: string; baseUrl: string } | null;
+  }
+
+  it('returns the page as it stands, with the base its links resolve against', () => {
+    document.head.innerHTML = '<base href="https://cdn.example.com/base/">';
+    document.body.innerHTML = '<article><p>Rendered by script</p></article>';
+    const page = getPageHtml();
+    expect(page?.html).toContain('<p>Rendered by script</p>');
+    expect(page?.html.startsWith('<html')).toBe(true);
+    expect(page?.baseUrl).toBe('https://cdn.example.com/base/');
+  });
+
+  it('does not serialise a page too large to be an article', () => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = `<p>${'x'.repeat(5_000_001)}</p>`;
+    expect(getPageHtml()).toBeNull();
+  });
+});

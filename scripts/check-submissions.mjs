@@ -156,8 +156,32 @@ for (const target of targets) {
               fragment,
             );
         }
+        // Mozilla's Readability assigns innerHTML in two places, both inside
+        // the document it works on, with that document's own HTML: it resets
+        // the body to its earlier state before retrying with looser rules,
+        // and it copies a <noscript>'s contents into a detached <div>. That
+        // document is a DOMParser copy of the page being saved. It has no
+        // browsing context, so nothing in it runs or loads, and it is never
+        // attached to the popup.
+        let readability = false;
+        if (
+          warning.code === 'UNSAFE_VAR_ASSIGNMENT' &&
+          /^chunks\/article-[\w-]+\.js$/.test(warning.file)
+        ) {
+          const line = readFileSync(join(original, warning.file), 'utf8').split(
+            '\n',
+          )[warning.line - 1];
+          const fragment = line.slice(warning.column - 1, warning.column + 100);
+          readability =
+            /^\w+\.innerHTML=\w+,this\._attempts\.push\(\{articleContent:/.test(
+              fragment,
+            ) ||
+            /^\w+\.innerHTML=\w+\.innerHTML;var \w+=\w+\.previousElementSibling;/.test(
+              fragment,
+            );
+        }
         assert(
-          staticTemplate,
+          staticTemplate || readability,
           `Unreviewed Firefox warning: ${JSON.stringify(warning)}`,
         );
         console.log(

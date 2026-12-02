@@ -33,6 +33,14 @@
      .then((r) => r && showToast(`Removed ${plural(r.removed, 'stored copy', 'stored copies')}`))
      .catch(() => showToast('Failed to remove stored copies'));
  }
+ // The text of a saved article, kept with its bookmark. On unless turned
+ // off. The browser extension reads this when it saves a page.
+ const keepArticles = $derived($userSettings.saveArticleText !== false);
+ function toggleArticles(v: boolean) {
+   void updateUserSettings({ saveArticleText: v ? undefined : false }).catch(
+     () => showToast('Could not save the setting'),
+   );
+ }
 </script>
 <div class="settings-section"><div class="row"><div class="row-main"><div class="row-label">Show previews for saved links</div><div class="row-desc">Fetched via <a href="https://sockethub.org" target="_blank" rel="noreferrer">Sockethub</a>'s <code>metadata</code> platform — the page title, description and image, without your browser ever contacting the site. A link on a line of its own in a note or todo gets a preview too. Change the link preview service in Settings → Account.</div></div><div class="row-ctl"><button type="button" class="switch" class:on aria-label="Show previews for saved links" aria-pressed={on} onclick={()=>toggle(!on)}></button></div></div>
 {#if on}<div class="row"><div class="row-main"><div class="row-label">Keep a copy of preview images</div><div class="row-desc">{#if canKeep}Saved links keep their image even if the site goes away. Copies use space in your storage. When off, images load from the original site.{:else}Not available: your link preview service can't download images, so they load from the original site. Change the service in Settings → Account.{/if}</div></div><div class="row-ctl"><button type="button" class="switch" class:on={keep&&canKeep} aria-label="Keep a copy of preview images" aria-pressed={keep&&canKeep} disabled={!canKeep} onclick={()=>toggleKeep(!keep)}></button></div></div>
@@ -41,4 +49,6 @@
 <div class="row"><div class="row-main"><div class="row-label">Save images locally</div><div class="row-desc">{#if uncopied}{uncopied === 1 ? '1 saved link still loads its image' : `${uncopied} saved links still load their image`} from the original site. A saved copy keeps the image if that site goes away.{:else}Every saved link that has an image keeps its own copy.{/if}</div></div><div class="row-ctl"><button class="btn" type="button" disabled={!uncopied || !!$bulkImageProgress} onclick={saveImages}>{$bulkImageProgress ? `${$bulkImageProgress.done}/${$bulkImageProgress.total}` : `Save ${plural(uncopied, 'image', 'images')}`}</button></div></div>
 {:else if !keep && (copied || $bulkImageProgress)}
 <div class="row"><div class="row-main"><div class="row-label">Remove stored copies</div><div class="row-desc">{#if confirmRemove}Remove {plural(copied, 'stored copy', 'stored copies')}? The links then load the image from the original site, and lose it if that site goes away.{:else}{copied === 1 ? '1 saved link has a stored copy of its image' : `${copied} saved links have a stored copy of their image`}. Removing the copies frees the space; the links then load the image from the original site.{/if}</div></div><div class="row-ctl">{#if $bulkImageProgress}<button class="btn" type="button" disabled>{$bulkImageProgress.done}/{$bulkImageProgress.total}</button>{:else if confirmRemove}<button class="btn" type="button" onclick={() => (confirmRemove = false)}>Keep</button><button class="btn danger" type="button" onclick={removeCopies}>Remove</button>{:else}<button class="btn" type="button" onclick={() => (confirmRemove = true)}>Remove {plural(copied, 'copy', 'copies')}…</button>{/if}</div></div>
-{/if}{/if}</div>
+{/if}{/if}
+<div class="row"><div class="row-main"><div class="row-label">Keep the text of saved articles</div><div class="row-desc">When you save a page with the browser extension, its article is kept as text with the bookmark, so you can read it here even if the page changes or goes away. Copies use space in your storage.</div></div><div class="row-ctl"><button type="button" class="switch" class:on={keepArticles} aria-label="Keep the text of saved articles" aria-pressed={keepArticles} onclick={() => toggleArticles(!keepArticles)}></button></div></div>
+</div>

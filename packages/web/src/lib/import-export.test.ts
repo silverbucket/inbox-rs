@@ -10,6 +10,8 @@ const mockInbox = vi.hoisted(() => ({
   getConfig: vi.fn().mockResolvedValue({}),
   getUserSettings: vi.fn().mockResolvedValue({}),
   getFile: vi.fn().mockResolvedValue(undefined),
+  getTextFile: vi.fn().mockResolvedValue(undefined),
+  storeFile: vi.fn().mockResolvedValue(undefined),
   store: vi.fn().mockResolvedValue(undefined),
   remove: vi.fn().mockResolvedValue(undefined),
   storeCollection: vi.fn().mockResolvedValue(undefined),
@@ -516,5 +518,108 @@ describe('round-trip', () => {
     expect(get(groups)).toEqual(testGroups);
     expect(get(appConfig)).toEqual(testConfig);
     expect(get(userSettings)).toEqual(testSettings);
+  });
+});
+
+describe('saved article copies', () => {
+  const ARTICLE = '# A post\n\nCafé — “quoted” text, 日本語.';
+  const bookmark: InboxItem = {
+    id: 'bm1',
+    type: 'bookmark',
+    title: 'A post',
+    url: 'https://example.com/a-post',
+    articlePath: 'files/bm1.article.md',
+    articleWords: 7,
+    articleSavedAt: '2026-12-01T00:00:00.000Z',
+    createdAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockZipSync.mockReturnValue(new Uint8Array([1]));
+    mockInbox.getAll.mockResolvedValue({ bm1: bookmark });
+    mockInbox.getAllCollections.mockResolvedValue({});
+    mockInbox.getAllGroups.mockResolvedValue({});
+    mockInbox.getConfig.mockResolvedValue({});
+    mockInbox.getUserSettings.mockResolvedValue({});
+  });
+
+  it('exports the article text beside the bookmark that points at it', async () => {
+    mockInbox.getTextFile.mockResolvedValue(ARTICLE);
+
+    await exportToZipBytes();
+
+    expect(mockInbox.getTextFile).toHaveBeenCalledWith('files/bm1.article.md');
+    const zipInput = mockZipSync.mock.calls[0][0];
+    expect(decoder.decode(zipInput['files/files/bm1.article.md'])).toBe(
+      ARTICLE,
+    );
+    const manifest: ExportManifest = JSON.parse(
+      decoder.decode(zipInput['manifest.json']),
+    );
+    expect(manifest.files['files/bm1.article.md']).toEqual({
+      mimeType: 'text/markdown',
+    });
+  });
+
+  it('refuses to write a backup that would silently lack an article', async () => {
+    mockInbox.getTextFile.mockResolvedValue(undefined);
+    await expect(exportToZipBytes()).rejects.toThrow('could not be retrieved');
+  });
+
+  it('restores the article file before the bookmark', async () => {
+    const manifest: ExportManifest = {
+      version: 1,
+      exportedAt: '2026-12-02T00:00:00.000Z',
+      items: { bm1: bookmark },
+      collections: {},
+      groups: {},
+      appConfig: {},
+      userSettings: {},
+      files: { 'files/bm1.article.md': { mimeType: 'text/markdown' } },
+    };
+    mockUnzipSync.mockReturnValue({
+      'manifest.json': encoder.encode(JSON.stringify(manifest)),
+      'files/files/bm1.article.md': encoder.encode(ARTICLE),
+    });
+    mockInbox.getAll.mockResolvedValue({});
+
+    await importFromZipBytes(new Uint8Array([1]));
+
+    expect(mockInbox.storeFile).toHaveBeenCalledTimes(1);
+    const [path, mimeType, data] = mockInbox.storeFile.mock.calls[0];
+    expect(path).toBe('files/bm1.article.md');
+    expect(mimeType).toBe('text/markdown');
+    expect(decoder.decode(data)).toBe(ARTICLE);
+    expect(mockInbox.storeFile.mock.invocationCallOrder[0]).toBeLessThan(
+      mockInbox.store.mock.invocationCallOrder[0],
+    );
+    expect(mockInbox.store).toHaveBeenCalledWith(bookmark, undefined);
+  });
+
+  it('restores a plain bookmark when the archive lacks its article file', async () => {
+    const manifest: ExportManifest = {
+      version: 1,
+      exportedAt: '2026-12-02T00:00:00.000Z',
+      items: { bm1: bookmark },
+      collections: {},
+      groups: {},
+      appConfig: {},
+      userSettings: {},
+      files: {},
+    };
+    mockUnzipSync.mockReturnValue({
+      'manifest.json': encoder.encode(JSON.stringify(manifest)),
+    });
+    mockInbox.getAll.mockResolvedValue({});
+
+    await importFromZipBytes(new Uint8Array([1]));
+
+    expect(mockInbox.storeFile).not.toHaveBeenCalled();
+    const [stored] = mockInbox.store.mock.calls[0];
+    expect(stored).toMatchObject({ id: 'bm1', title: 'A post' });
+    expect(stored).not.toHaveProperty('articlePath');
+    expect(stored).not.toHaveProperty('articleWords');
+    expect(stored).not.toHaveProperty('articleSavedAt');
   });
 });

@@ -24,6 +24,13 @@ const screenshots = join(root, 'dist/submissions/screenshots');
 mkdirSync(screenshots, { recursive: true });
 const uploads = [];
 let rejectWrites = false;
+// What the extension reads as the user's synced settings.
+let userSettings = {};
+const paragraph =
+  'The ferry leaves at seven and nobody on the quay is in a hurry, which is the whole point of taking it instead of the bridge. ';
+// A page with an article on it: long enough to keep, with a relative link
+// and an image, so the saved copy can be checked for both.
+const longRead = `<!doctype html><html><head><title>The slow way across</title><meta property="og:type" content="article"></head><body><nav><a href="/">Home</a></nav><article><h1>The slow way across</h1><p>${paragraph.repeat(3)}<a href="/archive">the archive</a></p><p><img src="/sample.png" alt="The ferry"></p><p>${paragraph.repeat(4)}</p><p>${paragraph.repeat(4)}</p></article><footer>Fictional Gazette</footer></body></html>`;
 const server = createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -46,6 +53,16 @@ const server = createServer(async (req, res) => {
       body: Buffer.concat(chunks),
     });
     res.writeHead(201).end();
+    return;
+  }
+  if (req.url === '/storage/inbox/config/user') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(userSettings));
+    return;
+  }
+  if (req.url === '/long-read') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(longRead);
     return;
   }
   if (req.url === '/sample.png') {
@@ -89,7 +106,92 @@ async function launch(target, binary, temporary) {
     const origin = `chrome-extension://${new URL(worker.url()).host}`;
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    // The toolbar popup is a real popup over the active tab, which is the
+    // only way the extension sees the page being saved. Playwright does not
+    // list it as a page, so it is driven over the DevTools protocol.
+    const saveFromToolbar = async (url) => {
+      const tab = await context.newPage();
+      try {
+        await tab.goto(url);
+        await tab.bringToFront();
+        const session = await context.newCDPSession(tab);
+        // The popup document may also be open in an ordinary tab: the real
+        // popup is the one that was not there before.
+        const existing = new Set(
+          (await session.send('Target.getTargets')).targetInfos.map(
+            (info) => info.targetId,
+          ),
+        );
+        await worker.evaluate(() => chrome.action.openPopup());
+        let target;
+        for (let i = 0; i < 100 && !target; i++) {
+          const { targetInfos } = await session.send('Target.getTargets');
+          target = targetInfos.find(
+            (info) =>
+              !existing.has(info.targetId) &&
+              info.type === 'page' &&
+              info.url.includes('/src/popup/'),
+          );
+          if (!target) await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert(target, 'The toolbar popup did not open');
+        const { sessionId } = await session.send('Target.attachToTarget', {
+          targetId: target.targetId,
+          flatten: false,
+        });
+        let nextId = 0;
+        const pending = new Map();
+        session.on('Target.receivedMessageFromTarget', ({ message }) => {
+          const reply = JSON.parse(message);
+          pending.get(reply.id)?.(reply);
+          pending.delete(reply.id);
+        });
+        const send = (method, params) =>
+          new Promise((resolve, reject) => {
+            const id = ++nextId;
+            pending.set(id, (reply) =>
+              reply.error
+                ? reject(new Error(JSON.stringify(reply.error)))
+                : resolve(reply.result),
+            );
+            session
+              .send('Target.sendMessageToTarget', {
+                sessionId,
+                message: JSON.stringify({ id, method, params }),
+              })
+              .catch(reject);
+          });
+        const popup = async (expression) => {
+          const { result, exceptionDetails } = await send('Runtime.evaluate', {
+            expression,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          if (exceptionDetails)
+            throw new Error(JSON.stringify(exceptionDetails));
+          return result.value;
+        };
+        const until = async (expression) => {
+          for (let i = 0; i < 150; i++) {
+            if (await popup(expression)) return;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error(`Timed out waiting for: ${expression}`);
+        };
+        // The title arrives from the content script: wait for it, so the
+        // save runs against a popup that has finished starting up.
+        await until(
+          `document.querySelector('input[placeholder="Title"]')?.value.length > 0`,
+        );
+        await popup(`document.querySelector('button[type="submit"]').click()`);
+        await until(`!!document.querySelector('.saved')`);
+        return await popup(`document.querySelector('.saved').innerText`);
+      } finally {
+        await tab.close();
+      }
+    };
     return {
+      saveFromToolbar,
       origin,
       goto: (url) => page.goto(url),
       evaluate: (fn, arg) => page.evaluate(fn, arg),
@@ -216,6 +318,27 @@ try {
         }
       }, `${base}/article`);
       assert.equal(metadata.title, 'Weekend reading');
+      // The same content script hands the popup the page to find the
+      // article in, with the base its relative links resolve against.
+      const pageHtml = await browser.evaluate(async (url) => {
+        const tab = await chrome.tabs.create({ url, active: false });
+        try {
+          for (let i = 0; i < 100; i++) {
+            try {
+              const result = await chrome.tabs.sendMessage(tab.id, {
+                type: 'get-page-html',
+              });
+              if (result?.html) return result;
+            } catch {}
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error('Content script did not return the page');
+        } finally {
+          await chrome.tabs.remove(tab.id);
+        }
+      }, `${base}/long-read`);
+      assert.match(pageHtml.html, /The ferry leaves at seven/);
+      assert.equal(pageHtml.baseUrl, `${base}/long-read`);
       await browser.goto(popupUrl);
       await browser.fill('input[placeholder="Title"]', 'Weekend reading');
       await browser.fill('input[placeholder="URL"]', `${base}/article`);
@@ -230,6 +353,47 @@ try {
       assert.equal(bookmark.title, 'Weekend reading');
       assert.match(bookmark.body, /Read this over the weekend/);
       assert.doesNotMatch(bookmark.description ?? '', /Read this/);
+      if (browser.saveFromToolbar) {
+        // Saving an article page from the toolbar keeps its text as a file
+        // of its own, uploaded before the bookmark that points at it.
+        const before = uploads.length;
+        const savedText = await browser.saveFromToolbar(`${base}/long-read`);
+        assert.match(savedText, /Saved to inbox/);
+        assert.match(savedText, /Article text saved \(\d+ words\)/);
+        const [file, item] = uploads.slice(before);
+        assert.equal(uploads.length, before + 2);
+        assert.match(
+          file.path,
+          /^\/storage\/inbox\/files\/[\w-]+\.article\.md$/,
+        );
+        assert.equal(file.type, 'text/markdown; charset=utf-8');
+        const markdown = file.body.toString('utf8');
+        assert.match(markdown, /The ferry leaves at seven/);
+        assert(markdown.includes(`[the archive](${base}/archive)`));
+        assert.doesNotMatch(markdown, /!\[|sample\.png|Fictional Gazette|Home/);
+        const saved = JSON.parse(item.body);
+        assert.equal(saved.type, 'bookmark');
+        assert.equal(saved.url, `${base}/long-read`);
+        assert.equal(saved.title, 'The slow way across');
+        assert.equal(`/storage/inbox/${saved.articlePath}`, file.path);
+        assert(saved.articleWords > 200);
+        assert.equal(saved.body, undefined);
+
+        // A page with no article on it saves as a plain bookmark.
+        const beforePlain = uploads.length;
+        await browser.saveFromToolbar(`${base}/article`);
+        assert.equal(uploads.length, beforePlain + 1);
+        assert.equal(JSON.parse(uploads.at(-1).body).articlePath, undefined);
+
+        // With the setting off, the article page saves as a plain bookmark.
+        userSettings = { saveArticleText: false };
+        const beforeOff = uploads.length;
+        const offText = await browser.saveFromToolbar(`${base}/long-read`);
+        assert.doesNotMatch(offText, /Article text saved/);
+        assert.equal(uploads.length, beforeOff + 1);
+        assert.equal(JSON.parse(uploads.at(-1).body).articlePath, undefined);
+        userSettings = {};
+      }
       await browser.goto(popupUrl);
       await browser.click('.tabs button:nth-child(2)');
       await browser.fill('input', 'An idea to revisit');
@@ -270,10 +434,11 @@ try {
       await browser.goto(popupUrl);
       await browser.wait('.not-connected');
       console.log(
-        `${target}: installed; metadata, bookmark, note, failed-save retry, image upload and disconnect passed`,
+        `${target}: installed; metadata, page html${browser.saveFromToolbar ? ', article copy from the toolbar' : ''}, bookmark, note, failed-save retry, image upload and disconnect passed`,
       );
     } finally {
       rejectWrites = false;
+      userSettings = {};
       if (browser) await browser.close();
       rmSync(temporary, { recursive: true, force: true });
     }
