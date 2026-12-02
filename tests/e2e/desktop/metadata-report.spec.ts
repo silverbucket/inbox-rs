@@ -90,11 +90,23 @@ test('incomplete previews offer an editable upstream issue without private notes
   });
   await connectedPage.goto(webOrigin);
   const card = connectedPage.locator('[data-item-id="metadata-report"]');
-  const link = card.getByRole('button', {
-    name: 'Report preview issue (public) ↗',
+  await expect(card).toBeVisible();
+  await expect(
+    card.getByText(/report preview issue/i),
+    'the card preview stays quiet; reporting lives in the full card view',
+  ).toHaveCount(0);
+  await connectedPage.setViewportSize({ width: 390, height: 844 });
+  await card.locator('.card-select').press('Enter');
+  const detailReport = connectedPage.getByRole('button', {
+    name: 'Report preview issue to Sockethub ↗',
     exact: true,
   });
-  await expect(link).toBeVisible();
+  await expect(detailReport).toBeVisible();
+  const reportBox = await detailReport.boundingBox();
+  expect(
+    reportBox?.y ?? Infinity,
+    'report action stays above long notes on a phone',
+  ).toBeLessThan(422);
   await connectedPage.evaluate(() => {
     window.open = ((url: string | URL) => {
       (window as unknown as { reportDraft: string }).reportDraft = String(url);
@@ -104,7 +116,7 @@ test('incomplete previews offer an editable upstream issue without private notes
   connectedPage.once('dialog', (dialog) =>
     dialog.accept('https://public-report.example/reproduce'),
   );
-  await link.click();
+  await detailReport.click();
   const issue = new URL(
     await connectedPage.evaluate(
       () => (window as unknown as { reportDraft: string }).reportDraft,
@@ -121,18 +133,6 @@ test('incomplete previews offer an editable upstream issue without private notes
   expect(issue.searchParams.get('body')).not.toContain(
     'Private bookmark notes',
   );
-  await connectedPage.setViewportSize({ width: 390, height: 844 });
-  await card.locator('.card-select').press('Enter');
-  const detailReport = connectedPage.getByRole('button', {
-    name: 'Report preview issue to Sockethub ↗',
-    exact: true,
-  });
-  await expect(detailReport).toBeVisible();
-  const reportBox = await detailReport.boundingBox();
-  expect(
-    reportBox?.y ?? Infinity,
-    'report action stays above long notes on a phone',
-  ).toBeLessThan(422);
   const modal = connectedPage.locator('.modal').first();
   await expect
     .poll(() => modal.evaluate((el) => el.scrollHeight))

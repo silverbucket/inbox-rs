@@ -183,4 +183,12 @@ describe('InboxCard bookmark favicon decorator', () => {
     expect(onselect).toHaveBeenCalledOnce();
     expect(onselect).toHaveBeenCalledWith(item);
   });
+
+  it('leaves preview reporting to the full card view, even for incomplete metadata', () => {
+    mountCard(
+      bookmark({ title: '', description: undefined, ogImage: undefined }),
+    );
+    expect(host.querySelector('.report-preview')).toBeNull();
+    expect(host.textContent).not.toMatch(/report preview issue/i);
+  });
 });
