@@ -254,16 +254,30 @@ export async function importFromZipBytes(
         ? unzipped[`files/${item.articlePath}`]
         : undefined;
     await runForItem(item.id, async () => {
-      if (articleBytes && item.type === 'bookmark' && item.articlePath) {
-        await inbox.storeFile(
-          item.articlePath,
-          ARTICLE_MIME_TYPE,
-          articleBytes.buffer.slice(
-            articleBytes.byteOffset,
-            articleBytes.byteOffset + articleBytes.byteLength,
-          ) as ArrayBuffer,
-        );
+      if (item.type !== 'bookmark' || !item.articlePath) {
+        await inbox.store(item, fileData);
+        return;
       }
+      if (!articleBytes) {
+        // The archive has no such file. A pointer to nothing would offer an
+        // article that cannot open, and fail every later export.
+        const {
+          articlePath: _path,
+          articleWords: _words,
+          articleSavedAt: _savedAt,
+          ...plain
+        } = item;
+        await inbox.store(plain, fileData);
+        return;
+      }
+      await inbox.storeFile(
+        item.articlePath,
+        ARTICLE_MIME_TYPE,
+        articleBytes.buffer.slice(
+          articleBytes.byteOffset,
+          articleBytes.byteOffset + articleBytes.byteLength,
+        ) as ArrayBuffer,
+      );
       await inbox.store(item, fileData);
     });
     restored++;

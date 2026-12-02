@@ -95,6 +95,9 @@
   const reading = $derived(showReader || articleText !== null);
 
   function openArticle(text: CardText) {
+    // The article arrives after a load: if the card's own text was opened
+    // meanwhile, it must not appear when that reading view closes.
+    if (showReader) return;
     closeActions();
     articleTrigger =
       document.activeElement instanceof HTMLElement

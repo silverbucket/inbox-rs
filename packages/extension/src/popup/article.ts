@@ -160,13 +160,20 @@ function restoreCodeLanguages(content: HTMLElement): void {
   }
 }
 
-/** A table cell on one line, safe inside a markdown table row. */
-function cellText(cell: Element): string {
-  return collapse(cell.textContent ?? '').replace(/\|/g, '\\|');
-}
-
-function markdownTable(table: HTMLTableElement): string {
-  const rows = [...table.rows].map((row) => [...row.cells].map(cellText));
+/**
+ * A table as a markdown table. `cell` converts one cell's contents, so
+ * links and emphasis inside a cell are kept; a cell is then put on one
+ * line and its pipes escaped.
+ */
+function markdownTable(
+  table: HTMLTableElement,
+  cell: (element: Element) => string,
+): string {
+  const rows = [...table.rows].map((row) =>
+    [...row.cells].map((element) =>
+      collapse(cell(element)).replace(/\|/g, '\\|'),
+    ),
+  );
   const width = Math.max(0, ...rows.map((row) => row.length));
   if (!width) return '';
   const line = (cells: string[]) =>
@@ -203,7 +210,9 @@ function toMarkdown(content: HTMLElement): string {
   turndown.addRule('table', {
     filter: 'table',
     replacement(_text, node) {
-      const table = markdownTable(node as HTMLTableElement);
+      const table = markdownTable(node as HTMLTableElement, (element) =>
+        turndown.turndown(element as HTMLElement),
+      );
       return table ? `\n\n${table}\n\n` : '';
     },
   });
@@ -215,7 +224,6 @@ function toMarkdown(content: HTMLElement): string {
       // remoteStorage clients treat the file as binary.
       // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
-      .replace(/\n{3,}/g, '\n\n')
       .trim()
   );
 }

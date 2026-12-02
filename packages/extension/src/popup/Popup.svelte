@@ -101,9 +101,7 @@
    * found in it is stored, in the user's own storage.
    */
   async function readArticle() {
-    // The URL field can be edited; the open page is only that URL's article
-    // while the two still match.
-    if (!tabId || pageUrl !== tabUrl) return null;
+    if (!tabId) return null;
     const page = await browser.tabs.sendMessage(tabId, { type: 'get-page-html' });
     if (!page?.html) return null;
     const { extractArticle } = await import('./article');
@@ -119,13 +117,17 @@
     if (!rs || saving || !pageUrl) return;
     saving = true;
     saveError = '';
+    // The URL field stays editable: what is saved is the URL as it was when
+    // Save was pressed, and the open page is its article only if that URL
+    // is still the tab's.
+    const url = pageUrl;
     try {
-      applyFetchedMetadata(await fetchPageMetadataForSave(rs, pageUrl));
+      applyFetchedMetadata(await fetchPageMetadataForSave(rs, url));
       const result = await runSavePage({
-        rs, pageUrl, pageTitle: pageTitle.trim() || tabTitle, pageNote, pageDescription,
+        rs, pageUrl: url, pageTitle: pageTitle.trim() || tabTitle, pageNote, pageDescription,
         embeddedContent, tweetImages, ogImage, favicon, siteName, isDirectImage,
         event: pageEvent,
-        readArticle,
+        readArticle: url === tabUrl ? readArticle : undefined,
       });
       if (result.ok) {
         savedArticleWords = result.articleWords ?? 0;

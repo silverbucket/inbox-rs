@@ -190,9 +190,11 @@ test('the setting that tells the extension to keep article text is on, and can b
   });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
+  // A failed read must not pass for "the key is gone".
   const storedSetting = async () => {
     const response = await serverFile(freshRsUser, freshRsToken, 'config/user');
-    return response.ok ? (await response.json()).saveArticleText : undefined;
+    if (!response.ok) return `unreadable (HTTP ${response.status})`;
+    return (await response.json()).saveArticleText;
   };
 
   await toggle.click();

@@ -98,26 +98,27 @@ describe('extractArticle', () => {
   it('writes tables as markdown tables', () => {
     const article = extractArticle(
       page(
-        `<article>${para().repeat(2)}<table><thead><tr><th>Name</th><th>Score</th></tr></thead><tbody><tr><td>Ada | Grace</td><td>10</td></tr><tr><td>Linus</td><td>9</td></tr></tbody></table>${para().repeat(2)}</article>`,
+        `<article>${para().repeat(2)}<table><thead><tr><th>Name</th><th>Score</th></tr></thead><tbody><tr><td>Ada | Grace</td><td>10</td></tr><tr><td><a href="/linus">Linus</a></td><td>9</td></tr></tbody></table>${para().repeat(2)}</article>`,
         ARTICLE_HEAD,
       ),
       URL_,
     );
     expect(article?.markdown).toContain(
-      '| Name | Score |\n| --- | --- |\n| Ada \\| Grace | 10 |\n| Linus | 9 |',
+      '| Name | Score |\n| --- | --- |\n| Ada \\| Grace | 10 |\n| [Linus](https://example.com/linus) | 9 |',
     );
   });
 
   it('keeps code blocks fenced, with their language', () => {
     const article = extractArticle(
       page(
-        `<article>${para().repeat(2)}<pre><code class="language-js">const a = 1;\nconst b = 2;</code></pre>${para().repeat(2)}</article>`,
+        `<article>${para().repeat(2)}<pre><code class="language-js">const a = 1;\n\n\nconst b = 2;</code></pre>${para().repeat(2)}</article>`,
         ARTICLE_HEAD,
       ),
       URL_,
     );
     expect(article?.markdown).toContain(
-      '```js\nconst a = 1;\nconst b = 2;\n```',
+      // Blank lines inside the block are part of the code.
+      '```js\nconst a = 1;\n\n\nconst b = 2;\n```',
     );
   });
 

@@ -596,4 +596,30 @@ describe('saved article copies', () => {
     );
     expect(mockInbox.store).toHaveBeenCalledWith(bookmark, undefined);
   });
+
+  it('restores a plain bookmark when the archive lacks its article file', async () => {
+    const manifest: ExportManifest = {
+      version: 1,
+      exportedAt: '2026-12-02T00:00:00.000Z',
+      items: { bm1: bookmark },
+      collections: {},
+      groups: {},
+      appConfig: {},
+      userSettings: {},
+      files: {},
+    };
+    mockUnzipSync.mockReturnValue({
+      'manifest.json': encoder.encode(JSON.stringify(manifest)),
+    });
+    mockInbox.getAll.mockResolvedValue({});
+
+    await importFromZipBytes(new Uint8Array([1]));
+
+    expect(mockInbox.storeFile).not.toHaveBeenCalled();
+    const [stored] = mockInbox.store.mock.calls[0];
+    expect(stored).toMatchObject({ id: 'bm1', title: 'A post' });
+    expect(stored).not.toHaveProperty('articlePath');
+    expect(stored).not.toHaveProperty('articleWords');
+    expect(stored).not.toHaveProperty('articleSavedAt');
+  });
 });
