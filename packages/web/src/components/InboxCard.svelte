@@ -15,7 +15,6 @@
   import { linkNote } from '../lib/link-note';
   import { setItemPinned } from '../lib/stores';
   import { type CardHints, relativeAge } from '../lib/triage';
-  import { hasIncompletePreview, reportPreview } from '../lib/metadata-report';
 
   let {
     item,
@@ -95,7 +94,6 @@
   }
 
   const kind = $derived(kindOf(item.type));
-  const reportItem = $derived(item.type === 'bookmark' && hasIncompletePreview(item) ? item : null);
 
   // Bookmarks identify by their source domain rather than the generic label.
   const bookmarkDomain = $derived.by(() => {
@@ -308,9 +306,6 @@
     {:else if hints?.flag}
       <p class="hint-flag">{hints.flag}</p>
     {/if}
-    {#if reportItem}
-      <button type="button" class="report-preview" onclick={(e) => { e.stopPropagation(); if (reportItem) reportPreview(reportItem); }}>Report preview issue (public) ↗</button>
-    {/if}
     {#if hints?.suggest && onfile}
       {@const target = hints.suggest}
       <button
@@ -502,7 +497,6 @@
     min-width: 0;
   }
 
-  .report-preview { border: 0; padding: 0; background: transparent; color: var(--accent-text); cursor: pointer; margin-top: 0.25rem; min-height: 44px; display: flex; align-items: center; width: fit-content; font-size: 0.78rem; }
 
   .hint-flag {
     margin: 0.55rem 0 0;
