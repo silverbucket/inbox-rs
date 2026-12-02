@@ -5,10 +5,12 @@ import {
   type ImageItem,
   isPlaceholderImage,
   type LinkEvent,
+  type UserSettings,
 } from '@inbox-rs/rs-module';
 import browser from 'webextension-polyfill';
 import type { DirectRS } from '../lib/rs';
 import { recognisableTitle } from '../lib/title';
+import type { ExtractedArticle } from './article';
 
 const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -99,6 +101,11 @@ export interface SavePageParams {
   siteName: string;
   /** The page's declared event, from the fetched link metadata. */
   event?: LinkEvent;
+  /**
+   * Reads the article out of the open page, or null when it has none.
+   * Called only when the user's settings allow a text copy to be kept.
+   */
+  readArticle?: () => Promise<ExtractedArticle | null>;
   createdAt: string;
 }
 
@@ -119,6 +126,7 @@ export async function saveAsBookmark(
     favicon,
     siteName,
     event,
+    readArticle,
     createdAt,
   } = params;
 
@@ -153,16 +161,20 @@ export async function saveAsBookmark(
   let filePath: string | undefined;
   let mimeType: string | undefined;
 
-  // The user can turn image copies off (Settings → Links in the web app),
-  // to show images from their site and spend no storage on them.
-  let keepImages = true;
-  if (imageToSave) {
+  // The user can turn image copies and article copies off (Settings → Links
+  // in the web app), to spend no storage on them.
+  let settings: UserSettings = {};
+  let settingsRead = false;
+  if (imageToSave || readArticle) {
     try {
-      keepImages = (await rs.getUserSettings()).keepLinkImages !== false;
+      settings = await rs.getUserSettings();
+      settingsRead = true;
     } catch {
-      // Settings unreadable: keep the default.
+      // Settings unreadable: images keep their default. The article does
+      // not: see below.
     }
   }
+  const keepImages = settings.keepLinkImages !== false;
 
   if (imageToSave && keepImages) {
     const guessedExt =
@@ -186,6 +198,36 @@ export async function saveAsBookmark(
     }
   }
 
+  // A text copy of the article, stored as a file of its own before the
+  // bookmark that points at it. Like the image, it is a bonus: a page with
+  // no article, or a failed upload, still saves the bookmark.
+  let article: Pick<
+    BookmarkItem,
+    'articlePath' | 'articleWords' | 'articleSavedAt'
+  > = {};
+  // On unless turned off, but only once the settings have been read: a
+  // failed request must not upload page text for someone who turned it off.
+  if (readArticle && settingsRead && settings.saveArticleText !== false) {
+    try {
+      const extracted = await readArticle();
+      if (extracted) {
+        const articlePath = `files/${id}.article.md`;
+        await rs.storeFile(
+          articlePath,
+          new TextEncoder().encode(extracted.markdown).buffer as ArrayBuffer,
+          'text/markdown; charset=utf-8',
+        );
+        article = {
+          articlePath,
+          articleWords: extracted.words,
+          articleSavedAt: createdAt,
+        };
+      }
+    } catch {
+      // The bookmark is saved without its article.
+    }
+  }
+
   let item: BookmarkItem = {
     id,
     type: 'bookmark',
@@ -204,6 +246,7 @@ export async function saveAsBookmark(
         : {}),
     ...(favicon ? { favicon } : {}),
     ...(siteName ? { siteName } : {}),
+    ...article,
   };
   // Same as the web app's applyLinkMetadata: the page's event time (and
   // venue, as `location`) schedules the new bookmark.

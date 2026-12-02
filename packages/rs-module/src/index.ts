@@ -123,6 +123,10 @@ export interface InboxModuleExports {
   getFile(
     path: string,
   ): Promise<{ data: ArrayBuffer; mimeType: string } | undefined>;
+  /** Store a file on its own, for one an item points at by a second path. */
+  storeFile(path: string, mimeType: string, data: ArrayBuffer): Promise<void>;
+  /** Read a UTF-8 text file (a saved article) as text. */
+  getTextFile(path: string): Promise<string | undefined>;
   getConfig(): Promise<AppConfig>;
   setConfig(config: AppConfig): Promise<void>;
   getUserSettings(): Promise<UserSettings>;
@@ -348,6 +352,7 @@ const InboxModule = {
           const paths = [
             item && 'filePath' in item ? item.filePath : undefined,
             item && 'thumbPath' in item ? item.thumbPath : undefined,
+            item && 'articlePath' in item ? item.articlePath : undefined,
           ];
           for (const path of paths) {
             if (!path) continue;
@@ -387,6 +392,27 @@ const InboxModule = {
               ? legacyBinaryStringToArrayBuffer(file.data)
               : recoverLegacyBinaryStringEncoding(file.data);
           return { data, mimeType };
+        },
+
+        async storeFile(
+          path: string,
+          mimeType: string,
+          data: ArrayBuffer,
+        ): Promise<void> {
+          await privateClient.storeFile(mimeType, path, data);
+        },
+
+        async getTextFile(path: string): Promise<string | undefined> {
+          const file = (await privateClient.getFile(path)) as
+            | { data?: ArrayBuffer | string }
+            | undefined;
+          if (file?.data === undefined) return undefined;
+          // remotestoragejs hands text back already decoded, and bytes when
+          // this device stored the file itself. `getFile` above is for
+          // binaries: its legacy recovery would mangle either shape of text.
+          return typeof file.data === 'string'
+            ? file.data
+            : new TextDecoder('utf-8').decode(file.data);
         },
 
         async getConfig(): Promise<AppConfig> {

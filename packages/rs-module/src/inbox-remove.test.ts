@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import InboxModule from './index.js';
-import type { ImageItem, NoteItem } from './types.js';
+import type { BookmarkItem, ImageItem, NoteItem } from './types.js';
 
 /**
  * The parts of a remotestoragejs private client `remove` actually touches.
@@ -140,6 +140,27 @@ describe('inbox remove', () => {
       'items/img-1',
       'files/img-1.jpg',
       'files/img-1.thumb.jpg',
+    ]);
+  });
+
+  it("deletes a bookmark's article copy along with its image copy", async () => {
+    const bookmark: BookmarkItem = {
+      id: 'bm-1',
+      type: 'bookmark',
+      title: 'A post',
+      url: 'https://example.com/a-post',
+      filePath: 'files/bm-1.jpg',
+      mimeType: 'image/jpeg',
+      articlePath: 'files/bm-1.article.md',
+      createdAt: '2026-11-01T00:00:00.000Z',
+    };
+
+    await env.inbox.remove(bookmark.id, bookmark);
+
+    expect(env.remove).toHaveBeenCalledWith('items/bm-1');
+    expect(env.remoteDelete.mock.calls.map((c) => c[0])).toEqual([
+      '/inbox/files/bm-1.jpg',
+      '/inbox/files/bm-1.article.md',
     ]);
   });
 

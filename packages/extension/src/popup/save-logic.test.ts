@@ -464,3 +464,140 @@ describe('saveAsBookmark', () => {
     expect(result.body).toBe('Tweet text content');
   });
 });
+
+describe('saveAsBookmark article copy', () => {
+  const baseParams = {
+    id: 'test-uuid',
+    pageUrl: 'https://example.com/article',
+    pageTitle: 'Great Article',
+    pageNote: '',
+    pageDescription: '',
+    embeddedContent: '',
+    tweetImages: [] as string[],
+    ogImage: '',
+    favicon: '',
+    siteName: '',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const article = {
+    title: 'Great Article',
+    markdown: 'First paragraph — “quoted”.\n\nSecond paragraph.',
+    words: 420,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    });
+  });
+
+  /** The PUT made to `path`, if any. */
+  const putTo = (path: string) =>
+    mockFetch.mock.calls.find(
+      ([url, init]) => String(url).endsWith(path) && init?.method === 'PUT',
+    );
+
+  it('stores the article as its own file and points the bookmark at it', async () => {
+    const rs = makeRS();
+    const result = await saveAsBookmark({
+      rs,
+      ...baseParams,
+      readArticle: async () => article,
+    });
+
+    expect(result.articlePath).toBe('files/test-uuid.article.md');
+    expect(result.articleWords).toBe(420);
+    expect(result.articleSavedAt).toBe(baseParams.createdAt);
+
+    const filePut = putTo('/inbox/files/test-uuid.article.md');
+    expect(filePut?.[1].headers['Content-Type']).toBe(
+      'text/markdown; charset=utf-8',
+    );
+    expect(new TextDecoder().decode(filePut?.[1].body)).toBe(article.markdown);
+
+    // The file goes up before the bookmark that points at it.
+    const order = mockFetch.mock.calls
+      .filter(([, init]) => init?.method === 'PUT')
+      .map(([url]) => String(url).replace(/^.*\/inbox\//, ''));
+    expect(order).toEqual(['files/test-uuid.article.md', 'items/test-uuid']);
+
+    // The article is not the person's note.
+    expect(result.body).toBeUndefined();
+  });
+
+  it('keeps no copy when the setting is off, and never reads the page', async () => {
+    const rs = makeRS();
+    vi.spyOn(rs, 'getUserSettings').mockResolvedValue({
+      saveArticleText: false,
+    });
+    const readArticle = vi.fn(async () => article);
+    const result = await saveAsBookmark({ rs, ...baseParams, readArticle });
+
+    expect(readArticle).not.toHaveBeenCalled();
+    expect(result.articlePath).toBeUndefined();
+    expect(putTo('.article.md')).toBeUndefined();
+  });
+
+  it('keeps no copy when the settings cannot be read, in case it was turned off', async () => {
+    const rs = makeRS();
+    vi.spyOn(rs, 'getUserSettings').mockRejectedValue(
+      new Error('Get failed: 503'),
+    );
+    const readArticle = vi.fn(async () => article);
+    const result = await saveAsBookmark({ rs, ...baseParams, readArticle });
+
+    expect(readArticle).not.toHaveBeenCalled();
+    expect(result.articlePath).toBeUndefined();
+    expect(putTo('.article.md')).toBeUndefined();
+    expect(putTo('/inbox/items/test-uuid')).toBeDefined();
+  });
+
+  it('saves a plain bookmark when the page has no article', async () => {
+    const rs = makeRS();
+    const result = await saveAsBookmark({
+      rs,
+      ...baseParams,
+      readArticle: async () => null,
+    });
+
+    expect(result.articlePath).toBeUndefined();
+    expect(result.articleWords).toBeUndefined();
+    expect(putTo('.article.md')).toBeUndefined();
+    expect(putTo('/inbox/items/test-uuid')).toBeDefined();
+  });
+
+  it('still saves the bookmark when reading the page fails', async () => {
+    const rs = makeRS();
+    const result = await saveAsBookmark({
+      rs,
+      ...baseParams,
+      readArticle: async () => {
+        throw new Error('Receiving end does not exist');
+      },
+    });
+
+    expect(result.articlePath).toBeUndefined();
+    expect(putTo('/inbox/items/test-uuid')).toBeDefined();
+  });
+
+  it('still saves the bookmark, without a pointer, when the upload fails', async () => {
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).endsWith('.article.md') && init?.method === 'PUT'
+        ? { ok: false, status: 507 }
+        : { ok: true, status: 200, json: async () => ({}) },
+    );
+    const rs = makeRS();
+    const result = await saveAsBookmark({
+      rs,
+      ...baseParams,
+      readArticle: async () => article,
+    });
+
+    expect(result.articlePath).toBeUndefined();
+    const stored = JSON.parse(putTo('/inbox/items/test-uuid')?.[1].body);
+    expect(stored.articlePath).toBeUndefined();
+  });
+});

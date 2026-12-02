@@ -101,6 +101,17 @@ export interface BookmarkItem extends InboxItemBase {
    * downloads a dead image again.
    */
   imageGone?: string;
+  /**
+   * A text copy of the page's article, as a markdown file of its own
+   * (`files/<id>.article.md`). It is not part of the item so that a long
+   * article is only loaded when someone reads it. `body` stays the note the
+   * person wrote about the link.
+   */
+  articlePath?: string;
+  /** How many words the article copy has. */
+  articleWords?: number;
+  /** When the article copy was taken. ISO 8601. */
+  articleSavedAt?: string;
 }
 
 export interface NoteItem extends InboxItemBase {
@@ -183,6 +194,10 @@ export interface UserSettings {
   /** Store a copy of each saved link's preview image next to it, so the
    *  image outlives its original host. Undefined means enabled. */
   keepLinkImages?: boolean;
+  /** Keep a text copy of a saved page's article next to its bookmark, so
+   *  it can be read after the page changes or goes away. Undefined means
+   *  enabled. */
+  saveArticleText?: boolean;
   /** Sockethub HTTP actions endpoint used for link-metadata fetching.
    *  Undefined/empty means the app's default server. */
   sockethubUrl?: string;

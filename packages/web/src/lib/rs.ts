@@ -137,6 +137,26 @@ export async function fetchFileWithAuth(
 }
 
 /**
+ * Fetch a UTF-8 text file (a saved article) from the remote, as text. Null
+ * when not connected or the file cannot be read. The bytes are decoded as
+ * they are: the legacy binary recovery above would rewrite text.
+ */
+export async function fetchFileText(path: string): Promise<string | null> {
+  const remote = rs.remote;
+  if (!remote?.href || !remote?.token) return null;
+  try {
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    const resp = await fetch(`${remote.href}/inbox/${encodedPath}`, {
+      headers: { Authorization: `Bearer ${remote.token}` },
+    });
+    if (!resp.ok) return null;
+    return new TextDecoder('utf-8').decode(await resp.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Fetch an RS file using Authorization header and return a blob URL.
  * Works with all RS servers (5apps requires Bearer header, not query params).
  * Returns null if not connected or fetch fails.

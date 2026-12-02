@@ -59,6 +59,29 @@ describe('buildBookmarkItem', () => {
     });
   });
 
+  it("keeps a bookmark's saved article copy across an edit", () => {
+    const editItem: BookmarkItem = {
+      id: 'bm-1',
+      type: 'bookmark',
+      title: 'Old title',
+      url: 'https://example.com/a-post',
+      articlePath: 'files/bm-1.article.md',
+      articleWords: 1830,
+      articleSavedAt: '2026-12-01T10:00:00.000Z',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    };
+    const { item } = buildBookmarkItem(
+      { id: editItem.id, createdAt: editItem.createdAt, editItem },
+      { url: editItem.url, title: 'New title', description: '' },
+    );
+    expect(item).toMatchObject({
+      title: 'New title',
+      articlePath: 'files/bm-1.article.md',
+      articleWords: 1830,
+      articleSavedAt: '2026-12-01T10:00:00.000Z',
+    });
+  });
+
   it('uses the provided title when present and trims empty descriptions', () => {
     const result = buildBookmarkItem(ctx(), {
       url: 'https://example.com',

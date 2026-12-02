@@ -214,8 +214,28 @@ function waitForElement(
   });
 }
 
+/** Well above any article page. A larger document is not serialised. */
+const MAX_PAGE_HTML_CHARS = 5_000_000;
+
+/**
+ * The page as it stands now, for the popup to find the article in. Asked
+ * for only when the user saves the page.
+ */
+function getPageHtml(): { html: string; baseUrl: string } | null {
+  if (!/^(?:text\/html|application\/xhtml\+xml)$/.test(document.contentType)) {
+    return null;
+  }
+  const html = document.documentElement.outerHTML;
+  if (html.length > MAX_PAGE_HTML_CHARS) return null;
+  return { html, baseUrl: document.baseURI };
+}
+
 // Listen for messages from the background/popup
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'get-page-html') {
+    sendResponse(getPageHtml());
+    return;
+  }
   if (msg.type === 'get-metadata') {
     const host = location.hostname.replace(/^www\./, '');
     const isSPA = host === 'twitter.com' || host === 'x.com';

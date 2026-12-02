@@ -21,6 +21,7 @@
     blobLoadFailures,
     blobUrls,
     connected,
+    loadArticleText,
     loadFileBlobUrl,
     userSettings,
   } from '../../lib/stores';
@@ -34,11 +35,14 @@
     titleId,
     showTitle = true,
     beforeAction = async () => {},
+    onread,
   }: {
     item: BookmarkItem;
     titleId: string;
     showTitle?: boolean;
     beforeAction?: () => Promise<void>;
+    /** Opens the saved article in the reading view. */
+    onread?: (text: { title: string; body: string }) => void;
   } = $props();
 
   let showLightbox = $state(false);
@@ -175,6 +179,38 @@
     } finally {
       savingCopy = false;
     }
+  }
+
+  // The saved article copy is a file of its own, read only when asked for.
+  let articleState = $state<'' | 'loading' | 'failed'>('');
+  const articleSummary = $derived.by(() => {
+    const parts = ['Article text saved'];
+    if (item.articleWords) {
+      parts.push(`${item.articleWords.toLocaleString()} words`);
+    }
+    const saved = item.articleSavedAt ? new Date(item.articleSavedAt) : null;
+    if (saved && !Number.isNaN(saved.getTime())) {
+      parts.push(
+        saved.toLocaleDateString(undefined, {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        }),
+      );
+    }
+    return parts.join(' · ');
+  });
+
+  async function readArticle() {
+    if (!item.articlePath || !onread || articleState === 'loading') return;
+    articleState = 'loading';
+    const text = await loadArticleText(item.articlePath);
+    if (text === null) {
+      articleState = 'failed';
+      return;
+    }
+    articleState = '';
+    onread({ title: item.title, body: text });
   }
 
   function getDomain(url: string): string {
@@ -372,6 +408,28 @@
   />
 {/if}
 
+{#if item.articlePath && onread}
+  <div class="article-copy" role="group" aria-label="Saved article">
+    <span class="status-text">{articleSummary}</span>
+    <!-- Never disabled: a disabled button drops focus, and the reading view
+         hands focus back to this button when it closes. -->
+    <button
+      type="button"
+      class="btn-action"
+      aria-busy={articleState === 'loading'}
+      onclick={readArticle}
+      >{articleState === 'loading' ? 'Opening…' : 'Read article'}</button
+    >
+    {#if articleState === 'failed'}
+      <span class="status-text error-text" role="alert"
+        >{$connected
+          ? 'Couldn’t open the saved article.'
+          : 'You’re offline, and this article isn’t on this device yet.'}</span
+      >
+    {/if}
+  </div>
+{/if}
+
 {#if item.body}
   <div class="content-block">
     <span class="content-label">Notes</span>
@@ -401,7 +459,8 @@
     margin: 0 0 0 auto;
   }
 
-  .image-copy {
+  .image-copy,
+  .article-copy {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

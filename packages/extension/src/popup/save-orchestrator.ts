@@ -21,10 +21,17 @@ import {
   noteTitleFromBody,
 } from '@inbox-rs/rs-module';
 import type { DirectRS } from '../lib/rs';
+import type { ExtractedArticle } from './article';
 import { saveAsBookmark, saveAsImage } from './save-logic';
 
-/** Tagged outcome for a save attempt. Errors never throw — they become `{ ok: false }`. */
-export type SaveResult = { ok: true } | { ok: false; error: string };
+/**
+ * Tagged outcome for a save attempt. Errors never throw — they become
+ * `{ ok: false }`. `articleWords` is set when a text copy of the page's
+ * article was kept with the bookmark.
+ */
+export type SaveResult =
+  | { ok: true; articleWords?: number }
+  | { ok: false; error: string };
 
 export interface SavePageOrchestratorParams {
   rs: DirectRS;
@@ -39,6 +46,8 @@ export interface SavePageOrchestratorParams {
   siteName: string;
   isDirectImage: boolean;
   event?: LinkEvent;
+  /** Reads the article out of the open page; see `SavePageParams`. */
+  readArticle?: () => Promise<ExtractedArticle | null>;
   /** Override for tests; defaults to `crypto.randomUUID()`. */
   generateId?: () => string;
   /** Override for tests; defaults to `new Date().toISOString()`. */
@@ -74,7 +83,7 @@ export async function runSavePage(
   }
 
   try {
-    await saveAsBookmark({
+    const bookmark = await saveAsBookmark({
       rs: params.rs,
       id,
       pageUrl: params.pageUrl,
@@ -87,9 +96,12 @@ export async function runSavePage(
       favicon: params.favicon,
       siteName: params.siteName,
       event: params.event,
+      readArticle: params.readArticle,
       createdAt,
     });
-    return { ok: true };
+    return bookmark.articleWords
+      ? { ok: true, articleWords: bookmark.articleWords }
+      : { ok: true };
   } catch (e) {
     return { ok: false, error: errorMessage(e) };
   }

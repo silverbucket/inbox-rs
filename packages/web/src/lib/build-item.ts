@@ -113,6 +113,13 @@ export function buildBookmarkItem(
     }
     if (ctx.editItem.filePath) bookmark.filePath = ctx.editItem.filePath;
     if (ctx.editItem.mimeType) bookmark.mimeType = ctx.editItem.mimeType;
+    // The saved article copy is a file the bookmark points at: an edit that
+    // dropped the pointer would orphan the file and lose the article.
+    if (ctx.editItem.articlePath) {
+      bookmark.articlePath = ctx.editItem.articlePath;
+      bookmark.articleWords = ctx.editItem.articleWords;
+      bookmark.articleSavedAt = ctx.editItem.articleSavedAt;
+    }
   }
   return { item: preserveCollection(ctx, bookmark) };
 }

@@ -88,6 +88,27 @@
     readerTrigger?.focus();
   }
 
+  // A bookmark's saved article opens in the same reading view. It is a
+  // separate text from the card's own (the note written about the link).
+  let articleText = $state<CardText | null>(null);
+  let articleTrigger: HTMLElement | null = null;
+  const reading = $derived(showReader || articleText !== null);
+
+  function openArticle(text: CardText) {
+    closeActions();
+    articleTrigger =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    articleText = text;
+  }
+
+  async function closeArticle() {
+    articleText = null;
+    await tick();
+    articleTrigger?.focus();
+  }
+
   const saveLabel = $derived(
     saveStatus === 'saving'
       ? 'Saving…'
@@ -492,7 +513,7 @@
     if (e.key !== 'Escape') return;
     if (showDelete || showPicker || showSchedule || showCalendarSheet || calendarPickerOpen) return;
     // The reading view closes itself; Escape there returns to this card.
-    if (showReader) return;
+    if (reading) return;
     if (showActions) {
       closeActions(true);
       return;
@@ -585,7 +606,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="overlay" inert={showReader} onclick={handleOverlayClick}>
+<div class="overlay" inert={reading} onclick={handleOverlayClick}>
   <div
     class="modal"
     role="dialog"
@@ -777,7 +798,7 @@
         <!-- Primary content is composed into the shared editor so every card
              places More details after its content, regardless of type. -->
         {#if item.type === 'bookmark'}
-          <BookmarkView {item} titleId={TITLE_ID} showTitle={false} beforeAction={prepareAction} />
+          <BookmarkView {item} titleId={TITLE_ID} showTitle={false} beforeAction={prepareAction} onread={openArticle} />
         {:else if item.type === 'image'}
           <ImageView {item} titleId={TITLE_ID} showTitle={false} />
         {:else if item.type === 'audio'}
@@ -1059,6 +1080,12 @@
     title={cardText.title}
     body={cardText.body}
     onclose={() => void closeReader()}
+  />
+{:else if articleText}
+  <NoteReader
+    title={articleText.title}
+    body={articleText.body}
+    onclose={() => void closeArticle()}
   />
 {/if}
 

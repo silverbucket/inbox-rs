@@ -16,6 +16,7 @@
   let connected = $state(false);
   let saving = $state(false);
   let saved = $state(false);
+  let savedArticleWords = $state(0);
   let saveError = $state('');
   let rs: DirectRS | null = null;
   let tabId: number | null = null;
@@ -24,6 +25,7 @@
   // Page mode fields
   let pageTitle = $state('');
   let tabTitle = '';
+  let tabUrl = '';
   let pageUrl = $state('');
   let ogImage = $state('');
   let favicon = $state('');
@@ -46,7 +48,7 @@
   async function init() {
     const tabs = await browser.tabs.query({ active: true, currentWindow: true });
     if (tabs[0]) {
-      pageUrl = tabs[0].url || '';
+      pageUrl = tabUrl = tabs[0].url || '';
       pageTitle = tabTitle = tabs[0].title || '';
       tabId = tabs[0].id ?? null;
     }
@@ -93,6 +95,21 @@
     pageEvent = meta.event;
   }
 
+  /**
+   * The article on the open page, read when the page is saved. The page's
+   * HTML goes from the tab to this popup and no further; only the text
+   * found in it is stored, in the user's own storage.
+   */
+  async function readArticle() {
+    // The URL field can be edited; the open page is only that URL's article
+    // while the two still match.
+    if (!tabId || pageUrl !== tabUrl) return null;
+    const page = await browser.tabs.sendMessage(tabId, { type: 'get-page-html' });
+    if (!page?.html) return null;
+    const { extractArticle } = await import('./article');
+    return extractArticle(page.html, page.baseUrl || tabUrl);
+  }
+
   function openSetup() {
     browser.runtime.openOptionsPage();
     window.close();
@@ -108,8 +125,10 @@
         rs, pageUrl, pageTitle: pageTitle.trim() || tabTitle, pageNote, pageDescription,
         embeddedContent, tweetImages, ogImage, favicon, siteName, isDirectImage,
         event: pageEvent,
+        readArticle,
       });
       if (result.ok) {
+        savedArticleWords = result.articleWords ?? 0;
         saved = true;
         setTimeout(() => window.close(), 2000);
       } else {
@@ -156,6 +175,9 @@
   {:else if saved}
     <div class="saved">
       <span class="check">&#10003;</span> Saved to inbox
+      {#if savedArticleWords}
+        <span class="saved-detail">Article text saved ({savedArticleWords.toLocaleString()} words)</span>
+      {/if}
       <a class="open-inbox" href="https://inbox.5apps.com" target="_blank" rel="noopener">Open inbox</a>
     </div>
   {:else}
@@ -368,6 +390,14 @@
     color: var(--success);
     font-size: 1.1rem;
     font-weight: 500;
+  }
+
+  .saved-detail {
+    display: block;
+    margin-top: 0.35rem;
+    font-size: 0.85rem;
+    font-weight: 400;
+    color: var(--text-muted);
   }
 
   .open-inbox {
