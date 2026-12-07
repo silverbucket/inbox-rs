@@ -3,11 +3,24 @@ import type { BookmarkItem, ImageItem } from '@inbox-rs/rs-module';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { storeItem } = vi.hoisted(() => ({
-  storeItem: vi.fn().mockResolvedValue(undefined),
-}));
+// The editor saves through `updateItem`, which hands it the stored card.
+// `stored` is that store; `storeItem` records what was written. An id the
+// store doesn't hold is a card the editor must write from its own copy.
+const { storeItem, updateItem, stored } = vi.hoisted(() => {
+  const stored = new Map<string, unknown>();
+  const storeItem = vi.fn().mockResolvedValue(undefined);
+  const updateItem = vi.fn(
+    (id: string, update: (current: unknown) => unknown) => {
+      const next = update(stored.get(id));
+      return Promise.resolve(next ? storeItem(next) : undefined).then(
+        () => next,
+      );
+    },
+  );
+  return { storeItem, updateItem, stored };
+});
 
-vi.mock('../lib/stores', () => ({ storeItem }));
+vi.mock('../lib/stores', () => ({ updateItem }));
 
 import { cardDraftKey, createCardDraft } from '../lib/card-draft';
 import Harness from './CardInlineEditor.harness.svelte';
@@ -31,6 +44,7 @@ describe('CardInlineEditor autosave', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    stored.clear();
     localStorage.clear();
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -191,6 +205,59 @@ describe('CardInlineEditor autosave', () => {
       description: 'Recovered metadata',
     });
     expect(localStorage.getItem(cardDraftKey(bookmark.id))).toBeNull();
+  });
+
+  it('keeps a change another write made to the card while the text save waited', async () => {
+    // #424: a tag was added and the card unpinned a moment ago. Those
+    // writes are in the store but have not reached the copy the editor was
+    // handed. The text save must not put the older copy back over them.
+    vi.useFakeTimers();
+    try {
+      render();
+      stored.set(item.id, { ...item, pinned: false, tags: ['garden'] });
+
+      const title = host.querySelector(
+        '[aria-label="Title"]',
+      ) as HTMLInputElement;
+      title.value = 'Edited title';
+      title.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(700);
+
+      expect(storeItem).toHaveBeenCalledTimes(1);
+      expect(storeItem).toHaveBeenCalledWith({
+        ...item,
+        title: 'Edited title',
+        pinned: false,
+        tags: ['garden'],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps text another write changed, where the user typed nothing', async () => {
+    // A transcription or a link preview wrote the description while the
+    // title was being typed: only the title is the user's to overwrite.
+    vi.useFakeTimers();
+    try {
+      render();
+      stored.set(item.id, { ...item, description: 'Filled in meanwhile' });
+
+      const title = host.querySelector(
+        '[aria-label="Title"]',
+      ) as HTMLInputElement;
+      title.value = 'Edited title';
+      title.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(700);
+
+      expect(storeItem).toHaveBeenCalledWith({
+        ...item,
+        title: 'Edited title',
+        description: 'Filled in meanwhile',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('saves a pending edit when torn down before the debounce fires', async () => {

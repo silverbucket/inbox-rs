@@ -2,7 +2,7 @@
   import type { InboxItem } from '@inbox-rs/rs-module';
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import {
-    applyCardDraft,
+    applyCardEdits,
     clearCardDraft,
     createCardDraft,
     draftsEqual,
@@ -12,7 +12,7 @@
     type CardDraft,
   } from '../lib/card-draft';
   import { lockText } from '../lib/calendar-sync';
-  import { storeItem } from '../lib/stores';
+  import { updateItem } from '../lib/stores';
   import MarkdownContentField from './add-entry/MarkdownContentField.svelte';
 
   export type SaveStatus = 'saved' | 'pending' | 'saving' | 'error' | 'restored';
@@ -20,6 +20,8 @@
     title: string;
     body: string;
   }
+  /** The editor's unsaved edits, applied to whichever copy of the card. */
+  export type TakenEdits = (card: InboxItem) => InboxItem;
 
   let {
     item,
@@ -27,7 +29,7 @@
     flush = $bindable<() => Promise<void>>(async () => {}),
     retry = $bindable<() => void>(() => {}),
     discard = $bindable<() => void>(() => {}),
-    takeEdits = $bindable<() => Promise<InboxItem>>(async () => item),
+    takeEdits = $bindable<() => Promise<TakenEdits>>(async () => (card) => card),
     text = $bindable<CardText>({ title: '', body: '' }),
     onfetchurlpreview = undefined,
     fetchingUrlPreview = false,
@@ -43,12 +45,13 @@
      */
     discard?: () => void;
     /**
-     * The card with any unsaved edits applied, without writing it. Holds the
-     * pending autosave so the caller can fold the edits into its own single
-     * write (a second quick write to the same path can 412 and be dropped).
-     * Call `retry` if that write fails.
+     * Take the unsaved edits without writing them. Holds the pending
+     * autosave so the caller can fold the edits into its own single write
+     * (a second quick write to the same path can 412 and be dropped): it
+     * gets a function that applies them to a copy of the card, to call on
+     * the stored card inside that write. Call `retry` if the write fails.
      */
-    takeEdits?: () => Promise<InboxItem>;
+    takeEdits?: () => Promise<TakenEdits>;
     /** The title and body as typed, saved or not — for read-only views. */
     text?: CardText;
     onfetchurlpreview?: () => void;
@@ -126,9 +129,17 @@
 
     const savingRevision = revision;
     const snapshot = $state.snapshot(draft);
+    const synced = $state.snapshot(syncedDraft);
     const target = currentItem;
     status = 'saving';
-    savePromise = storeItem(applyCardDraft(target, snapshot));
+    // Applied to the card as it is stored when this write's turn comes, not
+    // to the copy held here: a tag, pin or schedule written a moment ago may
+    // still be ahead of us in the card's queue, and storing our older copy
+    // would undo it (#424). A card that is no longer in the store is still
+    // written, from the copy we hold: the save on teardown relies on that.
+    savePromise = updateItem(target.id, (stored) =>
+      applyCardEdits(stored ?? target, snapshot, synced),
+    ).then(() => {});
     try {
       await savePromise;
       if (revision === savingRevision) {
@@ -167,7 +178,9 @@
     discarded = true;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = undefined;
-    return applyCardDraft(currentItem, $state.snapshot(draft));
+    const snapshot = $state.snapshot(draft);
+    const synced = $state.snapshot(syncedDraft);
+    return (card) => applyCardEdits(card, snapshot, synced);
   };
 
   if (recovered) {
@@ -179,7 +192,7 @@
   // back button, a nav tap), a deleted-elsewhere card, a parent re-key.
   // Dropping the debounce timer there stranded the edit in the device-local
   // draft, where it never synced until this exact card was reopened on this
-  // exact device. Fire the save instead; storeItem outlives the component.
+  // exact device. Fire the save instead; the write outlives the component.
   onDestroy(() => {
     if (discarded || !hasPendingEdit()) {
       if (saveTimer) clearTimeout(saveTimer);

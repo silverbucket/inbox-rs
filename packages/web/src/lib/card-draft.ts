@@ -70,6 +70,25 @@ export function applyCardDraft(
   return updated;
 }
 
+/**
+ * Apply only what the user changed. `item` is the card as it is stored now,
+ * which may be newer than the copy the draft was made from: a field the
+ * user left alone since `synced` keeps the stored value, so a text save
+ * never puts an older title, body or tick back over a newer one.
+ */
+export function applyCardEdits(
+  item: InboxItem,
+  draft: CardDraft,
+  synced: CardDraft,
+  now: Date = new Date(),
+): InboxItem {
+  return applyCardDraft(
+    item,
+    mergeExternalCardDraft(draft, synced, item) ?? draft,
+    now,
+  );
+}
+
 export function cardDraftKey(id: string): string {
   return `${CARD_DRAFT_PREFIX}${id}`;
 }
