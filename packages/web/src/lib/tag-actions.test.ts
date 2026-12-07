@@ -5,16 +5,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./stores', async () => {
   const { writable, get } = await import('svelte/store');
   const items = writable<Record<string, InboxItem>>({});
+  // Like the real one: each update runs later, in turn, and reads the item
+  // as it is then. A caller that read the tags before queueing would fail.
+  let queue: Promise<unknown> = Promise.resolve();
   return {
     items,
     updateItem: vi.fn(
-      async (
+      (
         id: string,
         update: (current: InboxItem | undefined) => InboxItem | null,
       ) => {
-        const next = update(get(items)[id]);
-        if (next) items.set({ ...get(items), [id]: next });
-        return next;
+        const run = queue.then(() => {
+          const next = update(get(items)[id]);
+          if (next) items.set({ ...get(items), [id]: next });
+          return next;
+        });
+        queue = run;
+        return run;
       },
     ),
   };
