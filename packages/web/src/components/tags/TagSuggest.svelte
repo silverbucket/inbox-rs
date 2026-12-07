@@ -25,8 +25,9 @@
   let caret = $state(0);
   let focused = $state(false);
   let dismissed = $state(false);
-  /** The chosen suggestion; -1 until an arrow key picks one. */
-  let highlighted = $state(-1);
+  /** The suggestion an arrow key chose, by name: the list can change
+   *  under it (a sync adds a tag), and the choice must stay the same tag. */
+  let chosen = $state<string | null>(null);
   let position = $state({ top: 0, left: 0, width: 0 });
 
   const typing = $derived(focused && !dismissed ? tagAtCaret(value, caret) : null);
@@ -39,6 +40,8 @@
     return found.length === 1 && found[0].tag === typing.fragment ? [] : found;
   });
   const open = $derived(suggestions.length > 0);
+  /** Where the chosen tag is in the list now; -1 with nothing chosen. */
+  const highlighted = $derived(chosen ? suggestions.findIndex((s) => s.tag === chosen) : -1);
 
   function place() {
     if (!input) return;
@@ -57,7 +60,7 @@
   const fragment = $derived(typing?.fragment);
   $effect(() => {
     void fragment;
-    highlighted = -1;
+    chosen = null;
   });
 
   async function accept(tag: string) {
@@ -79,12 +82,13 @@
       e.preventDefault();
       e.stopPropagation();
       const n = suggestions.length;
-      highlighted =
+      const next =
         highlighted < 0
           ? e.key === 'ArrowDown'
             ? 0
             : n - 1
           : (highlighted + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      chosen = suggestions[next].tag;
     } else if (e.key === 'Tab' || (e.key === 'Enter' && highlighted >= 0)) {
       // Before the field's own handling, which would save the title.
       e.preventDefault();
