@@ -145,6 +145,7 @@ describe('BoardColumns', () => {
       'idea',
       'New thing',
       false,
+      [],
     );
   });
 
@@ -194,6 +195,7 @@ describe('BoardColumns', () => {
       'idea',
       'Second',
       false,
+      [],
     );
   });
 
@@ -250,5 +252,126 @@ describe('BoardColumns', () => {
       'Shipped',
       'Review',
     ]);
+  });
+
+  describe('tag filter', () => {
+    const tagged = () => [
+      item('fence', { tags: ['garden'] }),
+      item('tiles', { tags: ['kitchen'] }),
+      item('prune', {
+        tags: ['garden', 'weekend'],
+        boardColumns: { pipe: 'idea' },
+      }),
+      item('plain', { boardColumns: { pipe: 'idea' } }),
+    ];
+    const chip = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('.chips button')].find((x) =>
+        x.textContent?.trim().startsWith(label),
+      ) as HTMLButtonElement;
+    const cardTitles = (name: string) =>
+      [...column(name).querySelectorAll('li .title')].map((x) => x.textContent);
+    const count = (name: string) =>
+      column(name).querySelector('.count')?.textContent;
+
+    it('offers nothing to filter by on a board without tags', () => {
+      render([item('loose')]);
+      expect(host.querySelector('[aria-label="Filter by tag"]')).toBeNull();
+    });
+
+    it('hides the cards that do not carry the picked tag', () => {
+      render(tagged());
+      expect(count('Unsorted')).toBe('2');
+      chip('#garden').click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['fence']);
+      expect(cardTitles('Idea')).toEqual(['prune']);
+      expect(count('Unsorted')).toBe('1 of 2');
+      expect(count('Idea')).toBe('1 of 2');
+      expect(host.querySelector('.status')?.textContent).toContain(
+        '2 of 4 cards',
+      );
+    });
+
+    it('narrows with a second tag and says what each would leave', () => {
+      render(tagged());
+      chip('#garden').click();
+      flushSync();
+      expect(chip('#weekend').textContent).toContain('1');
+      expect(chip('#kitchen').disabled).toBe(true);
+      chip('#weekend').click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual([]);
+      expect(column('Unsorted').textContent).toContain('No cards here match.');
+      expect(cardTitles('Idea')).toEqual(['prune']);
+    });
+
+    it('filters from a tag on a card, and clears', () => {
+      render(tagged());
+      (
+        [...column('Unsorted').querySelectorAll('button.tag')].find(
+          (x) => x.textContent === '#kitchen',
+        ) as HTMLButtonElement
+      ).click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['tiles']);
+      expect(chip('#kitchen').getAttribute('aria-pressed')).toBe('true');
+      (
+        [...host.querySelectorAll('button')].find(
+          (x) => x.textContent === 'Clear filter',
+        ) as HTMLButtonElement
+      ).click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['fence', 'tiles']);
+    });
+
+    it('shows only untagged cards for "No tag"', () => {
+      render(tagged());
+      chip('No tag').click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual([]);
+      expect(cardTitles('Idea')).toEqual(['plain']);
+    });
+
+    it('stops filtering by a tag that has left the board', () => {
+      const props = $state({ items: tagged() });
+      component = mount(BoardColumns, {
+        target: host,
+        props: {
+          set,
+          get items() {
+            return props.items;
+          },
+          lookupCollection: () => a,
+          addTargets: [a],
+          onselect: vi.fn(),
+        },
+      });
+      flushSync();
+      chip('#kitchen').click();
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['tiles']);
+      props.items = props.items.map((i) =>
+        i.id === 'tiles' ? item('tiles') : i,
+      );
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['fence', 'tiles']);
+    });
+
+    it('gives a card added while filtering the tags it is filtered by', async () => {
+      render(tagged());
+      chip('#garden').click();
+      flushSync();
+      type(openAdd('Idea'), 'Compost bin #buy');
+      submit();
+      await Promise.resolve();
+      expect(addToColumn).toHaveBeenLastCalledWith(
+        'a',
+        set,
+        'idea',
+        'Compost bin',
+        false,
+        ['garden', 'buy'],
+      );
+    });
   });
 });

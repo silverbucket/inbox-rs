@@ -5,6 +5,7 @@ export const SECTION_IDS = [
   'calendars',
   'notifications',
   'columns',
+  'tags',
   'data',
   'apps',
   'about',
@@ -24,6 +25,7 @@ export interface SettingsSection {
     | 'apps'
     | 'user'
     | 'columns'
+    | 'tag'
     | 'info';
   wide?: boolean;
 }
@@ -35,6 +37,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'calendars', title: 'Calendars', icon: 'calendar' },
   { id: 'notifications', title: 'Notifications', icon: 'bell' },
   { id: 'columns', title: 'Boards', icon: 'columns', wide: true },
+  { id: 'tags', title: 'Tags', icon: 'tag' },
   { id: 'data', title: 'Your data', icon: 'database' },
   { id: 'apps', title: 'Capture tools', icon: 'apps' },
   { id: 'about', title: 'About', icon: 'info' },

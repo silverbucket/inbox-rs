@@ -1,0 +1,225 @@
+<script lang="ts">
+  /**
+   * Suggests the tags you already use while a `#word` is being typed in a
+   * title field. Attach it to the input; it draws a small list under it.
+   *
+   * Arrow keys choose, Enter or Tab takes the highlighted tag, Escape puts
+   * the list away, and typing on (a space ends the word) keeps what was
+   * typed. With nothing to suggest the field behaves as it always did: a
+   * new `#word` simply becomes a new tag when the title is saved.
+   */
+  import { tick } from 'svelte';
+  import { allTags } from '../../lib/tag-actions';
+  import { splitTitleTags, suggestTags, tagAtCaret } from '../../lib/tags';
+
+  let {
+    input,
+    value = $bindable(),
+  }: {
+    input: HTMLInputElement | undefined;
+    value: string;
+  } = $props();
+
+  const listId = `tag-suggest-${Math.random().toString(36).slice(2, 9)}`;
+
+  let caret = $state(0);
+  let focused = $state(false);
+  let dismissed = $state(false);
+  let highlighted = $state(0);
+  let position = $state({ top: 0, left: 0, width: 0 });
+
+  const typing = $derived(focused && !dismissed ? tagAtCaret(value, caret) : null);
+  const suggestions = $derived.by(() => {
+    if (!typing) return [];
+    // Tags already written elsewhere in the title aren't offered twice.
+    const rest = value.slice(0, typing.start) + value.slice(typing.end);
+    const found = suggestTags($allTags, typing.fragment, splitTitleTags(`x ${rest}`).tags);
+    // Nothing to add when the only match is what's already typed.
+    return found.length === 1 && found[0].tag === typing.fragment ? [] : found;
+  });
+  const open = $derived(suggestions.length > 0);
+  const isNew = $derived(
+    !!typing && /\p{L}/u.test(typing.fragment) && !$allTags.some((t) => t.tag === typing.fragment),
+  );
+
+  function place() {
+    if (!input) return;
+    const r = input.getBoundingClientRect();
+    position = { top: r.bottom + 4, left: r.left, width: r.width };
+  }
+
+  function sync() {
+    if (!input) return;
+    caret = input.selectionStart ?? input.value.length;
+    highlighted = 0;
+    place();
+  }
+
+  async function accept(tag: string) {
+    if (!typing || !input) return;
+    const before = value.slice(0, typing.start);
+    const after = value.slice(typing.end).replace(/^\s+/, '');
+    const inserted = `#${tag} `;
+    value = before + inserted + after;
+    const at = before.length + inserted.length;
+    await tick();
+    input.focus();
+    input.setSelectionRange(at, at);
+    caret = at;
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    if (!open) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      highlighted = (highlighted + step + suggestions.length) % suggestions.length;
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      // Before the form's own Enter, which would save the half-typed tag.
+      e.preventDefault();
+      e.stopPropagation();
+      void accept(suggestions[highlighted].tag);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissed = true;
+    }
+  }
+
+  $effect(() => {
+    const el = input;
+    if (!el) return;
+    const onInput = () => {
+      dismissed = false;
+      sync();
+    };
+    const onFocus = () => {
+      focused = true;
+      sync();
+    };
+    // Deferred: removing a focused field from the page blurs it in the
+    // middle of a render, where state must not change.
+    const onBlur = () => {
+      queueMicrotask(() => {
+        focused = document.activeElement === el;
+      });
+    };
+    focused = document.activeElement === el;
+    // Capture, on the field itself: ahead of the field's own key handling.
+    el.addEventListener('keydown', onKeydown, true);
+    el.addEventListener('input', onInput);
+    el.addEventListener('keyup', sync);
+    el.addEventListener('click', sync);
+    el.addEventListener('focus', onFocus);
+    el.addEventListener('blur', onBlur);
+    return () => {
+      el.removeEventListener('keydown', onKeydown, true);
+      el.removeEventListener('input', onInput);
+      el.removeEventListener('keyup', sync);
+      el.removeEventListener('click', sync);
+      el.removeEventListener('focus', onFocus);
+      el.removeEventListener('blur', onBlur);
+    };
+  });
+
+  // Say which field owns the list, and which option is highlighted.
+  $effect(() => {
+    const el = input;
+    if (!el || !open) return;
+    el.setAttribute('aria-controls', listId);
+    el.setAttribute('aria-activedescendant', `${listId}-${highlighted}`);
+    return () => {
+      el.removeAttribute('aria-controls');
+      el.removeAttribute('aria-activedescendant');
+    };
+  });
+
+  // The list is fixed to the field; if the page moves under it, put it away.
+  $effect(() => {
+    if (!open) return;
+    // The field's own text scrolling as a long title is typed doesn't count.
+    const close = (e: Event) => {
+      if (e.target !== input) dismissed = true;
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  });
+</script>
+
+{#if open}
+  <ul
+    class="suggest"
+    id={listId}
+    role="listbox"
+    aria-label="Tags"
+    style="top: {position.top}px; left: {position.left}px; min-width: min({position.width}px, 14rem)"
+  >
+    {#each suggestions as s, i (s.tag)}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <li
+        id="{listId}-{i}"
+        role="option"
+        aria-selected={i === highlighted}
+        class:hi={i === highlighted}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => void accept(s.tag)}
+      >
+        <span>#{s.tag}</span><span class="n">{s.count}</span>
+      </li>
+    {/each}
+    {#if isNew && typing}
+      <li class="new" role="presentation">Space keeps “#{typing.fragment}” as a new tag</li>
+    {/if}
+  </ul>
+{/if}
+
+<style>
+  .suggest {
+    position: fixed;
+    z-index: 260;
+    max-width: calc(100vw - 16px);
+    margin: 0;
+    padding: 0.25rem;
+    list-style: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    box-shadow: 0 12px 32px -8px var(--shadow);
+    font-size: 0.86rem;
+  }
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  li.hi {
+    background: var(--surface-tint-hover);
+  }
+
+  .n {
+    color: var(--text-muted);
+  }
+
+  li.new {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    cursor: default;
+  }
+
+  @media (hover: none) {
+    li {
+      min-height: 2.75rem;
+      align-items: center;
+    }
+  }
+</style>

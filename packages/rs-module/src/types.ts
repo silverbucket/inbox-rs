@@ -25,6 +25,13 @@ export interface InboxItemBase {
   pinned?: boolean;
   collectionId?: string; // undefined = Inbox for refs, unfiled for todos
   /**
+   * Free-form labels, stored as their names: lowercase, no leading `#`, no
+   * spaces, no duplicates. An item sits in one collection and can carry
+   * many tags. Names (not ids) so other remoteStorage apps can read them;
+   * renaming a tag rewrites the items that carry it.
+   */
+  tags?: string[];
+  /**
    * Scheduling. The card is the editor — a calendar entry (once posted) is
    * a projection of these fields, never the other way around.
    * `startsAt` is the event start, or the due time when scheduleKind is

@@ -18,6 +18,7 @@ const { collection } = vi.hoisted(() => ({
 vi.mock('../lib/stores', async () => {
   const { writable } = await import('svelte/store');
   return {
+    items: (await import('svelte/store')).writable({}),
     favoriteCollections: (await import('svelte/store')).writable([]),
     favoriteCollectionIds: (await import('svelte/store')).writable([]),
     toggleFavoriteCollection: vi.fn().mockResolvedValue(undefined),

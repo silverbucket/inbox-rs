@@ -166,6 +166,17 @@ describe('searchItems', () => {
     },
   ];
 
+  it('finds a card by its tag, with or without the #', () => {
+    const tagged = [
+      note('t', 'Prune the apple tree', '', { tags: ['garden'] }),
+      note('n', 'Garden centre opening hours'),
+    ];
+    const ids = (q: string) => searchItems(tagged, q).map((r) => r.item.id);
+    expect(ids('#garden')).toEqual(['t']);
+    expect(ids('garden').sort()).toEqual(['n', 't']);
+    expect(ids('#garden prune')).toEqual(['t']);
+  });
+
   it('returns nothing for an empty query', () => {
     expect(searchItems(items, '')).toEqual([]);
     expect(searchItems(items, '  ')).toEqual([]);

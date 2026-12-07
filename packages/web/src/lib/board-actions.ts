@@ -28,6 +28,7 @@ import {
   storeItem,
   updateConfig,
 } from './stores';
+import { withTags } from './tags';
 
 /**
  * Board writes: column sets live in the app config, a collection's set in
@@ -320,6 +321,7 @@ export async function addToColumn(
   columnId: string,
   title: string,
   asTodo = false,
+  tags: readonly string[] = [],
 ): Promise<InboxItem> {
   const base: Record<string, unknown> = {
     id: crypto.randomUUID(),
@@ -333,7 +335,11 @@ export async function addToColumn(
     base.isTodo = true;
     base.completed = false;
   }
-  const item = placeItem(base as unknown as InboxItem, set, columnId);
+  const item = placeItem(
+    withTags(base as unknown as InboxItem, tags),
+    set,
+    columnId,
+  );
   await storeItem(item);
   try {
     await moveItemToCollection(item.id, collectionId);

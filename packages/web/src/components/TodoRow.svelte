@@ -12,6 +12,8 @@
   import { swipeAction, swipeAxis, swipeOffset } from '../lib/swipe';
   import ScheduleSheet from './ScheduleSheet.svelte';
   import CalendarChip from './CalendarChip.svelte';
+  import TagChips from './tags/TagChips.svelte';
+  import { itemTags } from '../lib/tags';
   import { calendarAccounts } from '../lib/calendar-accounts';
   import { cardCalendar } from '../lib/calendar-card';
   import { calendarSyncStatus, cardSyncErrors } from '../lib/calendar-sync';
@@ -441,6 +443,7 @@
     {#if dayTag}
       <span class="day-tag" title="Continues from an earlier day">{dayTag}</span>
     {/if}
+    <TagChips tags={itemTags(todo)} />
     <span
       class="collection-pill"
       title={pillLabel}
