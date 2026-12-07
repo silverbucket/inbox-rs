@@ -25,6 +25,19 @@
   import { setItemCompleted } from '../../lib/schedule-sync';
   import { showToast } from '../../lib/toast';
   import { relativeAge } from '../../lib/triage';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    splitTitleTags,
+    type TagFilter,
+    toggleTag,
+  } from '../../lib/tags';
+  import BoardTagFilter from '../tags/BoardTagFilter.svelte';
+  import TagChips from '../tags/TagChips.svelte';
+  import TagSuggest from '../tags/TagSuggest.svelte';
 
   let {
     set,
@@ -51,7 +64,23 @@
   const LIMIT = 30;
   const DRAG_TYPE = 'application/x-inbox-rs-board-item';
 
-  const byColumn = $derived(groupByColumn(items, set));
+  // ── Tag filter: this device's view of the board, never stored ──
+  let picked = $state<TagFilter>(NO_TAG_FILTER);
+  // A tag that has left the board (renamed, removed from its last card)
+  // stops filtering, instead of hiding every card behind a chip that is gone.
+  const filter = $derived(pruneFilter(picked, items));
+  // …and for good: if the tag comes back later, the board must not start
+  // hiding cards again on its own.
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(items.some((i) => itemTags(i).length > 0));
+  const visible = $derived(filtering ? items.filter((i) => matchesTagFilter(i, filter)) : items);
+
+  /** Every card per column, for the "2 of 4" a filtered column shows. */
+  const allByColumn = $derived(groupByColumn(items, set));
+  const byColumn = $derived(filtering ? groupByColumn(visible, set) : allByColumn);
   let expanded = $state<Set<string>>(new Set());
   let dragId = $state<string | null>(null);
   let overColumn = $state<string | null>(null);
@@ -61,11 +90,13 @@
   let addTitle = $state('');
   let addAsTodo = $state(false);
   let addCollectionId = $state('');
+  let addInput = $state<HTMLInputElement>();
   let addingColumn = $state(false);
   let newColumnName = $state('');
 
   /** What an empty column is for, said once, where the cards would be. */
   function emptyHint(columnId: string): string {
+    if (filtering && (allByColumn.get(columnId) ?? []).length > 0) return 'No cards here match.';
     if (set.columns.find((c) => c.id === columnId)?.done) return 'Ticked todos land here.';
     return 'Nothing here yet.';
   }
@@ -294,20 +325,25 @@
   }
 
   async function submitAdd() {
-    const title = addTitle.trim();
+    // `#words` in the title become tags. A card added while filtering by
+    // tags takes those too, so it doesn't vanish the moment it is made.
+    const typed = splitTitleTags(addTitle);
+    const title = typed.title;
+    const tags = [...filter.tags, ...typed.tags];
+    const typedTitle = addTitle.trim();
     const columnId = addingTo;
     if (!title || !columnId || !addCollectionId) return;
     // Clear now, not after the write: by then the next title may already be
     // typed, and clearing late wiped it so its Enter added nothing (#364).
     addTitle = '';
     try {
-      await addToColumn(addCollectionId, set, columnId, title, addAsTodo);
+      await addToColumn(addCollectionId, set, columnId, title, addAsTodo, tags);
     } catch (error) {
       console.error('Failed to add card', error);
       showToast('Couldn’t add that card');
       // Give the title back to its own column's form, unless something new
       // was typed meanwhile.
-      if (!addTitle && addingTo === columnId) addTitle = title;
+      if (!addTitle && addingTo === columnId) addTitle = typedTitle;
     }
   }
 
@@ -331,6 +367,9 @@
 <svelte:window onresize={() => (menuFor = null)} />
 
 <div class="board-wrap">
+{#if hasTags}
+  <BoardTagFilter {items} {filter} shown={visible.length} onchange={(next) => (picked = next)} />
+{/if}
 <nav class="jump" aria-label="Jump to a column">
   {#each set.columns as column (column.id)}
     <button type="button" class:on={activeColumn === column.id} aria-current={activeColumn === column.id ? 'true' : undefined} onclick={() => jumpTo(column.id)}>
@@ -344,6 +383,7 @@
 <div class="board-row">
   {#each set.columns as column (column.id)}
     {@const cards = byColumn.get(column.id) ?? []}
+    {@const total = (allByColumn.get(column.id) ?? []).length}
     {@const isOpen = expanded.has(column.id)}
     {@const shown = isOpen ? cards : cards.slice(0, LIMIT)}
     <section
@@ -380,7 +420,11 @@
         {:else}
           <h3 id="col-{set.id}-{column.id}">{column.name}</h3>
         {/if}
-        <span class="count" aria-label="{cards.length} {cards.length === 1 ? 'item' : 'items'}">{cards.length}</span>
+        {#if filtering && total > 0}
+          <span class="count narrowed" aria-label="{cards.length} of {total} {total === 1 ? 'item' : 'items'} shown">{cards.length} of {total}</span>
+        {:else}
+          <span class="count" aria-label="{cards.length} {cards.length === 1 ? 'item' : 'items'}">{cards.length}</span>
+        {/if}
         {#if canAddColumns && column.id !== BOARD_UNSORTED}
           <button
             type="button"
@@ -487,14 +531,19 @@
             {:else}
               <span class="glyph" style="--kc: {kind.color}" aria-hidden="true">{kind.label[0]}</span>
             {/if}
-            <button type="button" class="open" onclick={() => onselect(item)}>
-              <span class="title">{item.title || 'Untitled'}</span>
-              {#if note}<span class="note">{note}</span>{/if}
-              <span class="sub">
-                {#if col}<span class="coll"><span class="cdot" style="background: {col.color || 'var(--text-muted)'}"></span>{col.name}</span>{/if}
-                {subline(item)}
-              </span>
-            </button>
+            <div class="main">
+              <button type="button" class="open" onclick={() => onselect(item)}>
+                <span class="title">{item.title || 'Untitled'}</span>
+                {#if note}<span class="note">{note}</span>{/if}
+                <span class="sub">
+                  {#if col}<span class="coll"><span class="cdot" style="background: {col.color || 'var(--text-muted)'}"></span>{col.name}</span>{/if}
+                  {subline(item)}
+                </span>
+              </button>
+              <!-- Beside the open button, not inside it: each tag is its own
+                   button that filters the board. -->
+              <TagChips tags={itemTags(item)} active={filter.tags} onpick={(tag) => (picked = toggleTag(filter, tag))} />
+            </div>
 {#if !locked}
             <label class="move" title="Move to another column">
               <span class="sr-only">Move {item.title} to</span>
@@ -544,6 +593,7 @@
             <input
               use:autofocus
               class="add-input"
+              bind:this={addInput}
               bind:value={addTitle}
               placeholder="Title"
               aria-label="New card in {column.name}"
@@ -554,6 +604,10 @@
                 }
               }}
             />
+            <TagSuggest input={addInput} bind:value={addTitle} />
+            {#if filter.tags.length}
+              <p class="add-tags">Tagged <TagChips tags={filter.tags} active={filter.tags} /></p>
+            {/if}
             {#if addTargets.length > 1}
               <select class="add-select" bind:value={addCollectionId} aria-label="Collection for the new card">
                 {#each addTargets as t (t.id)}
@@ -575,6 +629,7 @@
             onclick={() => startAdd(column.id)}
           >
             + Add
+            <TagChips tags={filter.tags} active={filter.tags} />
           </button>
         {/if}
       {/if}
@@ -1018,6 +1073,12 @@
     color: var(--text-muted);
   }
 
+  /* Filtered: the count reads "2 of 4", in the accent's ink. */
+  .count.narrowed {
+    color: var(--accent-text);
+    white-space: nowrap;
+  }
+
   .add-todo-hint {
     opacity: 0.8;
   }
@@ -1098,8 +1159,18 @@
     background: var(--success, #0f766e);
   }
 
-  .open {
+  /* The open button with the card's tags under it. */
+  .main {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+
+  .open {
+    align-self: stretch;
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -1216,6 +1287,25 @@
     font-size: 0.8rem;
     font-weight: 600;
     cursor: pointer;
+  }
+
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.5rem;
+  }
+
+  .add-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--text-muted);
   }
 
   .more {

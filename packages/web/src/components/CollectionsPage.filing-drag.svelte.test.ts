@@ -60,6 +60,7 @@ vi.mock('../lib/stores', async () => {
   const { writable: w } = await import('svelte/store');
   const { group, collection, todo } = fixtures;
   return {
+    items: (await import('svelte/store')).writable({}),
     favoriteCollections: (await import('svelte/store')).writable([]),
     favoriteCollectionIds: (await import('svelte/store')).writable([]),
     toggleFavoriteCollection: vi.fn().mockResolvedValue(undefined),

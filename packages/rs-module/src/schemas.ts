@@ -43,6 +43,11 @@ const planFields = {
   boardColumns: { type: 'object', additionalProperties: { type: 'string' } },
 };
 
+// Shared tags — free-form labels any item can carry. See InboxItemBase.
+const tagFields = {
+  tags: { type: 'array', items: { type: 'string' } },
+};
+
 // rs-migrate version stamp — must be in every item schema so remoteStorage persists it
 const migrateFields = {
   _migrateVersion: { type: 'number' },
@@ -72,6 +77,7 @@ export const bookmarkSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'url', 'createdAt'],
@@ -91,6 +97,7 @@ export const noteSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'body', 'createdAt'],
@@ -115,6 +122,7 @@ export const imageMetaSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'createdAt'],
@@ -139,6 +147,7 @@ export const audioMetaSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'filePath', 'mimeType', 'createdAt'],
@@ -161,6 +170,7 @@ export const videoMetaSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'filePath', 'mimeType', 'createdAt'],
@@ -183,6 +193,7 @@ export const documentMetaSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'filePath', 'mimeType', 'createdAt'],
@@ -205,6 +216,7 @@ export const emailSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'body', 'createdAt'],
@@ -287,6 +299,7 @@ export const todoSchema = {
     ...scheduleFields,
     ...planFields,
     ...collectionFields,
+    ...tagFields,
     ...migrateFields,
   },
   required: ['id', 'type', 'title', 'completed', 'createdAt'],

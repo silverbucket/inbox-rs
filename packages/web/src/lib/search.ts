@@ -1,4 +1,5 @@
 import type { Collection, InboxItem } from '@inbox-rs/rs-module';
+import { itemTags } from './tags';
 
 /**
  * In-memory search over every item the app holds — inbox cards, filed
@@ -84,6 +85,8 @@ export function searchFields(
     str('from'),
     str('fileName'),
     collection?.name,
+    // With its `#`, so `#garden` finds the tag and not every "garden".
+    ...itemTags(item).map((tag) => `#${tag}`),
   ].filter((s): s is string => !!s);
   const url = [str('url'), str('sourceUrl')].filter((s): s is string => !!s);
 

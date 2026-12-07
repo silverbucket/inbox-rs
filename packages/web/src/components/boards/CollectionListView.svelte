@@ -12,6 +12,8 @@
   import { setItemCompleted } from '../../lib/schedule-sync';
   import { showToast } from '../../lib/toast';
   import { relativeAge } from '../../lib/triage';
+  import { itemTags } from '../../lib/tags';
+  import TagChips from '../tags/TagChips.svelte';
 
   let {
     collection,
@@ -61,6 +63,7 @@
             <span class="kind">{isTodo(item) ? 'Todo' : kind.label}</span>
           </span>
           {#if note}<span class="note">{note}</span>{/if}
+          <TagChips tags={itemTags(item)} />
         </button>
         {#if column}
           <span class="col"><span class="sw" style="background: {column.color}"></span>{column.name}</span>

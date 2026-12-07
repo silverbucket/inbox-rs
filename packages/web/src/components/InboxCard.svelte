@@ -7,6 +7,8 @@
   import DocumentCard from './DocumentCard.svelte';
   import EmailCard from './EmailCard.svelte';
   import CalendarChip from './CalendarChip.svelte';
+  import TagChips from './tags/TagChips.svelte';
+  import { itemTags } from '../lib/tags';
   import { draggingItemId, DRAG_MIME } from '../lib/drag';
   import { now } from '../lib/now';
   import { animatePriorityChange } from '../lib/priority-motion';
@@ -280,6 +282,7 @@
     {:else if cardNotes}
       <p class="card-notes">{cardNotes}</p>
     {/if}
+    <TagChips tags={itemTags(item)} />
     {#if hints?.untitled && onfetchtitle}
       <button
         type="button"

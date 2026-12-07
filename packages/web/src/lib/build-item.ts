@@ -70,6 +70,8 @@ function preserveCollection<T extends InboxItem>(
       'planStart',
       // Board placement — an edit must not send the card back to Unsorted.
       'boardColumns',
+      // Tags — an edit must not strip them.
+      'tags',
     ] as const) {
       if (ctx.editItem[key] !== undefined) {
         (schedule as Record<string, unknown>)[key] = ctx.editItem[key];

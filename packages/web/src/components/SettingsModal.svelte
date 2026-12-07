@@ -8,6 +8,7 @@
   import { allCalendarAccounts, pausedCalendarAccounts } from '../lib/calendar-accounts';
   import { needsLinkPreview } from '../lib/enrich';
   import { layout } from '../lib/layout';
+  import { allTags } from '../lib/tag-actions';
   import { buildDate, versionLabel } from '../lib/build-info';
   import { SETTINGS_SECTIONS, type SectionId, type SettingsSection } from '../lib/settings-sections';
   import { connectionStatus, connected, items, userAddress, userSettings } from '../lib/stores';
@@ -21,6 +22,7 @@
   import DataSettings from './settings/DataSettings.svelte';
   import LinkSettings from './settings/LinkSettings.svelte';
   import NotificationsSettings from './settings/NotificationsSettings.svelte';
+  import TagsSettings from './settings/TagsSettings.svelte';
   import SettingsIcon from './settings/SettingsIcon.svelte';
   import SettingsTile from './settings/SettingsTile.svelte';
   import './settings/settings.css';
@@ -48,6 +50,7 @@
       case 'calendars': return `${$allCalendarAccounts.length} account${$allCalendarAccounts.length === 1 ? '' : 's'}`;
       case 'notifications': return $alertPermission === 'granted' ? 'Allowed' : 'Not allowed';
       case 'columns': return `${$columnSets.length} board${$columnSets.length === 1 ? '' : 's'}`;
+      case 'tags': return `${$allTags.length} tag${$allTags.length === 1 ? '' : 's'}`;
       case 'data': return `${itemList.length} item${itemList.length === 1 ? '' : 's'}`;
       case 'apps': return 'Set up capture';
       case 'account': return $connectionStatus;
@@ -61,6 +64,7 @@
       case 'calendars': return $pausedCalendarAccounts.length ? `${$pausedCalendarAccounts.length} need${$pausedCalendarAccounts.length === 1 ? 's' : ''} a password on this device` : $allCalendarAccounts.length ? `${$allCalendarAccounts.reduce((n,a)=>n+a.calendars.length,0)} calendars` : 'Add a calendar account';
       case 'notifications': return 'Alerts when a todo is due';
       case 'columns': return 'Columns for laying out collections';
+      case 'tags': return 'Rename, merge or remove';
       case 'data': return 'Export or restore a backup';
       case 'apps': return 'Quick Capture, browser, and email';
       case 'account': return $userAddress || 'Connect storage';
@@ -128,7 +132,7 @@
 
 {#snippet Section(section: SettingsSection)}
   <div class="section-head"><span class="sec-icon"><SettingsIcon name={section.icon}/></span><div><h3>{section.title}</h3><p>{stateLine(section)}</p></div></div>
-  {#if section.id==='appearance'}<AppearanceSettings/>{:else if section.id==='links'}<LinkSettings/>{:else if section.id==='calendars'}<CalendarSettings/>{:else if section.id==='notifications'}<NotificationsSettings/>{:else if section.id==='columns'}<ColumnSetsSettings/>{:else if section.id==='data'}<DataSettings/>{:else if section.id==='apps'}<AppsSettings/>{:else if section.id==='account'}<AccountSettings focusConnect={initialSection==='account'}/>{:else}<AboutSettings/>{/if}
+  {#if section.id==='appearance'}<AppearanceSettings/>{:else if section.id==='links'}<LinkSettings/>{:else if section.id==='calendars'}<CalendarSettings/>{:else if section.id==='notifications'}<NotificationsSettings/>{:else if section.id==='columns'}<ColumnSetsSettings/>{:else if section.id==='tags'}<TagsSettings/>{:else if section.id==='data'}<DataSettings/>{:else if section.id==='apps'}<AppsSettings/>{:else if section.id==='account'}<AccountSettings focusConnect={initialSection==='account'}/>{:else}<AboutSettings/>{/if}
 {/snippet}
 
 <style>

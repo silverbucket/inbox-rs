@@ -375,6 +375,25 @@ describe('buildNoteItem', () => {
     expect(result.item.boardColumns).toEqual({ watch: 'want' });
   });
 
+  it("keeps a note's tags when it is edited", () => {
+    const editItem: NoteItem = {
+      id: 'note-1',
+      type: 'note',
+      title: 'Old title',
+      body: 'Old body',
+      tags: ['garden', 'weekend'],
+      createdAt: '2026-04-29T08:00:00.000Z',
+    };
+
+    const result = buildNoteItem(ctx({ id: 'note-1', editItem }), {
+      title: 'New title',
+      body: 'New body',
+      description: '',
+    });
+
+    expect(result.item.tags).toEqual(['garden', 'weekend']);
+  });
+
   it('leaves collectionId undefined for a brand-new note (stays in Inbox)', () => {
     const result = buildNoteItem(ctx(), {
       title: 'Title',

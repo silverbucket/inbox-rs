@@ -70,6 +70,13 @@ was — or take a private copy. A whole group can open as one board across its
 collections. Mark a collection as a list (a watch list, say) to keep its
 todos off the Todos plan, optionally letting one column through as Someday.
 
+**Tags** — A card lives in one collection and can carry any number of tags.
+Type `#garden` in a todo's or a board card's title, or use the Tags row on
+an open card; tags you already use are suggested as you type. A board can be
+narrowed to the cards carrying certain tags (click a tag on any card, or the
+chips above the columns), and `#garden` in search finds them anywhere.
+Settings › Tags renames, merges or removes a tag across every card.
+
 **On a phone** — A bottom tab bar holds Inbox, Today, Plan and Collections
 around a central Capture button. Swipe a todo right to complete it, or left
 to re-plan it.

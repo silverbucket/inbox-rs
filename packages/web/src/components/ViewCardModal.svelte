@@ -36,6 +36,9 @@
     type SaveStatus,
   } from './CardInlineEditor.svelte';
   import NoteReader from './NoteReader.svelte';
+  import TagEditor from './tags/TagEditor.svelte';
+  import { changeItemTags } from '../lib/tag-actions';
+  import { itemTags } from '../lib/tags';
 
   let {
     item,
@@ -123,6 +126,22 @@
             ? 'Draft restored'
             : 'Saved',
   );
+
+  async function changeTags(change: (tags: string[]) => string[]) {
+    try {
+      // Text typed a moment ago is saved first, so the tag write (which
+      // reads the stored card) can't be overtaken by an older copy of it.
+      await prepareAction();
+    } catch {
+      return; // prepareAction already said why.
+    }
+    try {
+      await changeItemTags(item.id, change);
+    } catch (error) {
+      console.error('Failed to save tags', error);
+      showToast('Couldn’t save the tags');
+    }
+  }
 
   async function prepareAction() {
     try {
@@ -923,6 +942,16 @@
           {item.location}
         </span>
       {/if}
+    </div>
+
+    <!-- Locked like the editor while a dropped image is attached: that
+         write stores the card as it was when the image was dropped. -->
+    <div inert={attachingImage}>
+      <TagEditor
+        tags={itemTags(item)}
+        onadd={(tag) => changeTags((tags) => [...tags, tag])}
+        onremove={(tag) => changeTags((tags) => tags.filter((t) => t !== tag))}
+      />
     </div>
 
     {#if calendarInfo}
