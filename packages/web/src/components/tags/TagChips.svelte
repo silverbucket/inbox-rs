@@ -20,7 +20,7 @@
 
 {#if tags.length}
   <span class="tags">
-    {#each tags as tag (tag)}
+    {#each tags as tag}
       {#if onpick}
         <button
           type="button"

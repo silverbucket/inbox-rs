@@ -355,6 +355,14 @@ describe('BoardColumns', () => {
       );
       flushSync();
       expect(cardTitles('Unsorted')).toEqual(['fence', 'tiles']);
+      // …and it stays forgotten: the tag coming back must not hide cards
+      // again without anyone picking it.
+      props.items = props.items.map((i) =>
+        i.id === 'tiles' ? item('tiles', { tags: ['kitchen'] }) : i,
+      );
+      flushSync();
+      expect(cardTitles('Unsorted')).toEqual(['fence', 'tiles']);
+      expect(chip('#kitchen').getAttribute('aria-pressed')).toBe('false');
     });
 
     it('gives a card added while filtering the tags it is filtered by', async () => {

@@ -944,11 +944,15 @@
       {/if}
     </div>
 
-    <TagEditor
-      tags={itemTags(item)}
-      onadd={(tag) => changeTags((tags) => [...tags, tag])}
-      onremove={(tag) => changeTags((tags) => tags.filter((t) => t !== tag))}
-    />
+    <!-- Locked like the editor while a dropped image is attached: that
+         write stores the card as it was when the image was dropped. -->
+    <div inert={attachingImage}>
+      <TagEditor
+        tags={itemTags(item)}
+        onadd={(tag) => changeTags((tags) => [...tags, tag])}
+        onremove={(tag) => changeTags((tags) => tags.filter((t) => t !== tag))}
+      />
+    </div>
 
     {#if calendarInfo}
       <CalendarSection {item} prepare={prepareAction} bind:pickerOpen={calendarPickerOpen} />

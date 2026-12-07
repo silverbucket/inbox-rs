@@ -80,6 +80,17 @@ describe('splitTitleTags', () => {
     }
   });
 
+  it('reads every name a tag can have, and an accent typed as a mark', () => {
+    expect(splitTitleTags('Task #_work #-later').tags).toEqual([
+      '_work',
+      '-later',
+    ]);
+    expect(splitTitleTags('Buy #cafe\u0301 beans')).toEqual({
+      title: 'Buy beans',
+      tags: ['caf\u00e9'],
+    });
+  });
+
   it('leaves a title without tags exactly as typed', () => {
     expect(splitTitleTags('  a  b ').title).toBe('a  b');
   });
@@ -129,6 +140,15 @@ describe('tagCounts and suggestTags', () => {
       { tag: 'buy', count: 1 },
       { tag: 'kitchen', count: 1 },
     ]);
+  });
+
+  it('does not offer a tag a title would not read back', () => {
+    const known = [
+      { tag: '2026', count: 3 },
+      { tag: '_work', count: 1 },
+    ];
+    expect(suggestTags(known, '').map((s) => s.tag)).toEqual(['_work']);
+    expect(splitTitleTags('Plan #_work').tags).toEqual(['_work']);
   });
 
   it('suggests by prefix and skips tags already there', () => {

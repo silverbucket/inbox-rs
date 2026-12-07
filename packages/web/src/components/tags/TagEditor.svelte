@@ -49,7 +49,7 @@
 <div class="tag-editor">
   <span class="label" id="{listId}-label">Tags</span>
   <ul class="current" aria-labelledby="{listId}-label">
-    {#each tags as tag (tag)}
+    {#each tags as tag}
       <li class="tag">
         #{tag}
         <button type="button" aria-label="Remove tag {tag}" title="Remove" onclick={() => onremove(tag)}>

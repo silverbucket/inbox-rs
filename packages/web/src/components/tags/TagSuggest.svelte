@@ -57,9 +57,9 @@
 
   // A different word being typed starts the choice over. Not on every key
   // release: letting go of an arrow key must not undo what it chose.
-  const fragment = $derived(typing?.fragment);
+  const word = $derived(typing ? `${typing.start}:${typing.fragment}` : '');
   $effect(() => {
-    void fragment;
+    void word;
     chosen = null;
   });
 

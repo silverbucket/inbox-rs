@@ -48,10 +48,16 @@ export function withTags<T extends InboxItem>(
   return next;
 }
 
-// A `#word` at the start or after whitespace. `C#`, a URL's `#fragment`
-// and a markdown heading (`# Title`) are not tags.
-const TITLE_TAG = /(^|\s)#([\p{L}\p{N}][\p{L}\p{N}_-]*)/gu;
+// A `#word` at the start or after whitespace, made of the characters a
+// tag name can hold. `C#`, a URL's `#fragment` and a markdown heading
+// (`# Title`) are not tags.
+const TITLE_TAG = /(^|\s)#([\p{L}\p{N}_-]+)/gu;
 const HAS_LETTER = /\p{L}/u;
+
+/** Whether `#name` typed in a title is read as this tag (it needs a letter). */
+export function readsAsTitleTag(name: string): boolean {
+  return HAS_LETTER.test(name);
+}
 
 /**
  * Take the `#words` out of a typed title. A number alone (`#123`) stays in
@@ -63,9 +69,11 @@ export function splitTitleTags(text: string): {
   tags: string[];
 } {
   const tags: string[] = [];
+  // Composed first, so an accent typed as a separate mark stays in its word.
   const title = text
+    .normalize('NFC')
     .replace(TITLE_TAG, (whole, lead: string, word: string) => {
-      if (!HAS_LETTER.test(word)) return whole;
+      if (!readsAsTitleTag(word)) return whole;
       tags.push(word);
       return lead;
     })
@@ -113,7 +121,11 @@ export function tagCounts(items: Iterable<InboxItem>): TagCount[] {
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-/** Known tags that start with what was typed, leaving out `exclude`. */
+/**
+ * Known tags that start with what was typed, leaving out `exclude`. For
+ * title fields: a tag `#name` would not be read back as (a number alone,
+ * which a title keeps as text) is not offered.
+ */
 export function suggestTags(
   known: readonly TagCount[],
   fragment: string,
@@ -122,7 +134,12 @@ export function suggestTags(
 ): TagCount[] {
   const typed = normalizeTag(fragment);
   return known
-    .filter((k) => k.tag.startsWith(typed) && !exclude.includes(k.tag))
+    .filter(
+      (k) =>
+        k.tag.startsWith(typed) &&
+        readsAsTitleTag(k.tag) &&
+        !exclude.includes(k.tag),
+    )
     .slice(0, limit);
 }
 

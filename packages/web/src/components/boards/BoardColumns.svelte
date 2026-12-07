@@ -69,6 +69,11 @@
   // A tag that has left the board (renamed, removed from its last card)
   // stops filtering, instead of hiding every card behind a chip that is gone.
   const filter = $derived(pruneFilter(picked, items));
+  // …and for good: if the tag comes back later, the board must not start
+  // hiding cards again on its own.
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
   const filtering = $derived(isFiltering(filter));
   const hasTags = $derived(items.some((i) => itemTags(i).length > 0));
   const visible = $derived(filtering ? items.filter((i) => matchesTagFilter(i, filter)) : items);
