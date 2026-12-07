@@ -1,36 +1,25 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
+import { cleanTags, normalizeTag, readsAsTitleTag } from '@inbox-rs/rs-module';
 
 /**
  * Tags: free-form labels an item carries, stored on the item as their names
  * (`InboxItemBase.tags`). A name is lowercase, has no spaces and no leading
  * `#`; the `#` is only how a tag is written and shown.
  *
+ * What a tag is called, and how `#words` are read out of a title, is
+ * defined once in `@inbox-rs/rs-module` (the extension and the Thunderbird
+ * add-on use the same rules) and passed through here.
+ *
  * This module is pure. Writes live in `tag-actions.ts`.
  */
 
-const MAX_TAG_LENGTH = 40;
-
-/** A tag's stored name for whatever was typed, or '' when nothing is left. */
-export function normalizeTag(raw: string): string {
-  return raw
-    .normalize('NFC')
-    .trim()
-    .replace(/^#+/, '')
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^\p{L}\p{N}_-]/gu, '')
-    .slice(0, MAX_TAG_LENGTH);
-}
-
-/** Normalized, without blanks or repeats, in the order given. */
-export function cleanTags(tags: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const raw of tags) {
-    const tag = normalizeTag(raw);
-    if (tag && !out.includes(tag)) out.push(tag);
-  }
-  return out;
-}
+export {
+  cleanTags,
+  normalizeTag,
+  parseTagList,
+  readsAsTitleTag,
+  splitTitleTags,
+} from '@inbox-rs/rs-module';
 
 export function itemTags(item: InboxItem): string[] {
   return Array.isArray(item.tags) ? item.tags : [];
@@ -46,42 +35,6 @@ export function withTags<T extends InboxItem>(
   if (clean.length) next.tags = clean;
   else delete next.tags;
   return next;
-}
-
-// A `#word` at the start or after whitespace, made of the characters a
-// tag name can hold. `C#`, a URL's `#fragment` and a markdown heading
-// (`# Title`) are not tags.
-const TITLE_TAG = /(^|\s)#([\p{L}\p{N}_-]+)/gu;
-const HAS_LETTER = /\p{L}/u;
-
-/** Whether `#name` typed in a title is read as this tag (it needs a letter). */
-export function readsAsTitleTag(name: string): boolean {
-  return HAS_LETTER.test(name);
-}
-
-/**
- * Take the `#words` out of a typed title. A number alone (`#123`) stays in
- * the title: that is an issue or a house number, not a tag. A title made of
- * nothing but tags is kept whole, so there is still something to call it.
- */
-export function splitTitleTags(text: string): {
-  title: string;
-  tags: string[];
-} {
-  const tags: string[] = [];
-  // Composed first, so an accent typed as a separate mark stays in its word.
-  const title = text
-    .normalize('NFC')
-    .replace(TITLE_TAG, (whole, lead: string, word: string) => {
-      if (!readsAsTitleTag(word)) return whole;
-      tags.push(word);
-      return lead;
-    })
-    .replace(/\s+/g, ' ')
-    .trim();
-  // Nothing taken out: the title is left exactly as typed.
-  if (!title || !tags.length) return { title: text.trim(), tags: [] };
-  return { title, tags: cleanTags(tags) };
 }
 
 /**

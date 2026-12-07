@@ -55,6 +55,14 @@
   // Set when the share sheet handed us a link: its title is kept apart from
   // the composer so the capture becomes a titled bookmark, not a note.
   let sharedLink = $state<SharedLink | null>(null);
+  // `#words` typed in a one-line note become its tags, as in the main app.
+  // Text that was shared, pasted or dropped in is content (a tweet has
+  // hashtags of its own) and is saved as it reads. Emptying the field
+  // starts over.
+  let foreignText = $state(false);
+  $effect(() => {
+    if (!captureText) foreignText = false;
+  });
   let textField = $state<HTMLTextAreaElement | null>(null);
   let history = $state<CaptureRecord[]>([]);
   let status = $state('');
@@ -158,6 +166,7 @@
       captureText = captureText
         ? `${captureText}\n${sharedParts.join('\n')}`
         : sharedParts.join('\n');
+      foreignText = true;
       window.history.replaceState(null, '', window.location.pathname);
       requestAnimationFrame(() => textField?.focus());
     }
@@ -254,8 +263,12 @@
 
   async function send() {
     if (!canSend) return;
+    let tagged = '';
     if (mode === 'note') {
-      captureNote(captureText, sharedLink ?? undefined);
+      const record = captureNote(captureText, sharedLink ?? undefined, {
+        readTags: !foreignText,
+      });
+      tagged = (record.item.tags ?? []).map((tag) => ` #${tag}`).join('');
       sharedLink = null;
       // Refocus synchronously (still within the tap gesture) so the keyboard
       // stays up for rapid write → send → write entry.
@@ -269,7 +282,7 @@
     }
     captureText = '';
     history = getHistory();
-    status = navigator.onLine ? 'Saved ✓' : 'Saved offline';
+    status = `${navigator.onLine ? 'Saved ✓' : 'Saved offline'}${tagged}`;
     await syncNow();
   }
 
@@ -429,6 +442,7 @@
         return;
       }
       captureText = appendText(captureText, pasted);
+      foreignText = true;
       textField?.focus();
       status = 'Pasted ✓';
     } catch {
@@ -600,6 +614,10 @@
         bind:value={captureText}
         use:autofocus
         onkeydown={onNoteKey}
+        onpaste={() => (foreignText = true)}
+        oninput={(e) => {
+          if (e instanceof InputEvent && e.inputType === 'insertFromDrop') foreignText = true;
+        }}
         placeholder={mode === 'note' ? 'Jot it down…' : 'Add some text…'}
         aria-label="Capture text"
       ></textarea>

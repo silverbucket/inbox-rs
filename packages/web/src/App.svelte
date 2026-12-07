@@ -19,7 +19,11 @@
   import { initAlerts, setAlertOpenHandler } from './lib/alerts';
   import { initCalendarSync } from './lib/calendar-sync';
   import { scheduleAutoTranscriptionDownload } from './lib/transcription-store';
-  import { captureDetected, captureFile } from './lib/capture';
+  import {
+    type CaptureOptions,
+    captureDetected,
+    captureFile,
+  } from './lib/capture';
   import { settingsRequest } from './lib/settings-request';
   import { loadLazy } from './lib/lazy-load';
   import { showToast } from './lib/toast';
@@ -67,6 +71,9 @@
   let commandPaletteOpen = $state(false);
   let settingsInitialSection = $state<SectionId | undefined>(undefined);
   let notePrefillTitle = $state('');
+  /** Tags the add form starts with (typed in the capture bar, or the ones
+      the Todos page is filtered by). */
+  let prefillTags = $state<string[]>([]);
   /** Soft plan carried from the Todos quick-add into the full editor. */
   let todoPrefillPlan = $state<Plan | null>(null);
   let inboxQuickDraft = $state('');
@@ -509,14 +516,15 @@
     editingItem = undefined;
     preselectedCollectionId = collectionId;
     notePrefillTitle = '';
+    prefillTags = [];
     prefillFile = undefined;
     captureSheetOpen = false;
     activeModal = type;
     void loadAddEntryModal();
   }
 
-  async function handleQuickCapture(raw: string) {
-    const res = await captureDetected(raw);
+  async function handleQuickCapture(raw: string, options: CaptureOptions = {}) {
+    const res = await captureDetected(raw, undefined, options);
     if (!res) return;
     const label = res.item.type === 'bookmark' ? 'Saved bookmark' : 'Saved note';
     showToast(label, {
@@ -572,7 +580,11 @@
     if (files.length > 1) notifyExtraFiles(files.length - 1);
   }
 
-  async function handleOpenEditor(text: string, kind: 'note' | 'todo' = 'note') {
+  async function handleOpenEditor(
+    text: string,
+    kind: 'note' | 'todo' = 'note',
+    tags: string[] = [],
+  ) {
     // The sidebar can still have a route update settling when the newly
     // mounted inbox capture bar receives its first shortcut. Do not expose
     // activeModal until the lazy component is ready: the route cleanup effect
@@ -597,6 +609,7 @@
     captureSheetOpen = false;
     // The typed text becomes the title; the note editor focuses the body.
     notePrefillTitle = text;
+    prefillTags = tags;
     todoPrefillPlan = null;
     activeModal = kind;
     return true;
@@ -608,6 +621,7 @@
     editingItem = undefined;
     preselectedCollectionId = undefined;
     notePrefillTitle = '';
+    prefillTags = [];
     prefillFile = file;
     captureSheetOpen = false;
     activeModal = file.type.startsWith('image/') ? 'image' : 'document';
@@ -632,6 +646,7 @@
     prefillFile = undefined;
     captureSheetOpen = false;
     notePrefillTitle = prefillTitle;
+    prefillTags = [];
     activeModal = 'todo';
     void loadAddEntryModal();
   }
@@ -645,6 +660,7 @@
     prefillFile = undefined;
     captureSheetOpen = false;
     notePrefillTitle = '';
+    prefillTags = [];
     activeModal = 'todo';
     void loadAddEntryModal();
   }
@@ -711,6 +727,7 @@
     editingItem = undefined;
     preselectedCollectionId = undefined;
     notePrefillTitle = '';
+    prefillTags = [];
     prefillFile = undefined;
   }
 
@@ -820,7 +837,7 @@
               focusOnMount
               bind:value={inboxQuickDraft}
               oncapture={handleQuickCapture}
-              onopeneditor={handleOpenEditor}
+              onopeneditor={(text, tags) => handleOpenEditor(text, 'note', tags)}
               onfile={handleFile}
               onfilecapture={handleFileCapture}
               onextrafiles={notifyExtraFiles}
@@ -942,6 +959,7 @@
       editItem={editingItem}
       collectionId={preselectedCollectionId}
       prefillTitle={notePrefillTitle}
+      {prefillTags}
       prefillPlan={activeModal === 'todo' ? todoPrefillPlan : null}
       {prefillFile}
       onclose={closeModal}

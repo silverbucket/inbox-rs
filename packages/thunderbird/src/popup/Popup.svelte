@@ -16,6 +16,8 @@
   let author = $state('');
   let bodyText = $state('');
   let notes = $state('');
+  // Tag names separated by spaces or commas.
+  let tags = $state('');
   let messageUrl = $state('');
 
   $effect(() => {
@@ -66,7 +68,7 @@
     saving = true;
     saveError = '';
     try {
-      const result = await runSaveEmail({ rs, subject, author, bodyText, notes, messageUrl });
+      const result = await runSaveEmail({ rs, subject, author, bodyText, notes, messageUrl, tags });
       if (result.ok) {
         saved = true;
         setTimeout(() => window.close(), 2000);
@@ -114,6 +116,7 @@
         <div class="body-preview">{bodyText.length > 500 ? `${bodyText.slice(0, 500)}...` : bodyText}</div>
       {/if}
       <textarea bind:value={notes} placeholder="Add a note (optional)" rows="3"></textarea>
+      <input type="text" bind:value={tags} placeholder="Tags (optional), e.g. garden buy" aria-label="Tags" autocapitalize="none" autocomplete="off" spellcheck="false" />
       <button type="submit" class="btn-primary" disabled={saving || !subject.trim()}>
         {saving ? 'Saving...' : 'Save to Inbox'}
       </button>

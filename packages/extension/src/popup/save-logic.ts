@@ -51,6 +51,8 @@ export interface SaveImageParams {
   pageUrl: string;
   pageTitle: string;
   pageNote: string;
+  /** Tag names (already cleaned) to put on the saved item. */
+  tags?: readonly string[];
   createdAt: string;
 }
 
@@ -58,7 +60,7 @@ export interface SaveImageParams {
 export async function saveAsImage(
   params: SaveImageParams,
 ): Promise<ImageItem | null> {
-  const { rs, id, pageUrl, pageTitle, pageNote, createdAt } = params;
+  const { rs, id, pageUrl, pageTitle, pageNote, tags, createdAt } = params;
   const guessedExt =
     pageUrl.match(/\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|tiff?)/i)?.[1] ||
     'jpg';
@@ -82,6 +84,7 @@ export async function saveAsImage(
     sourceUrl: pageUrl,
     createdAt,
     ...(pageNote ? { description: pageNote } : {}),
+    ...(tags?.length ? { tags: [...tags] } : {}),
   };
   await rs.store(item);
   return item;
@@ -106,6 +109,8 @@ export interface SavePageParams {
    * Called only when the user's settings allow a text copy to be kept.
    */
   readArticle?: () => Promise<ExtractedArticle | null>;
+  /** Tag names (already cleaned) to put on the saved item. */
+  tags?: readonly string[];
   createdAt: string;
 }
 
@@ -127,6 +132,7 @@ export async function saveAsBookmark(
     siteName,
     event,
     readArticle,
+    tags,
     createdAt,
   } = params;
 
@@ -247,6 +253,7 @@ export async function saveAsBookmark(
     ...(favicon ? { favicon } : {}),
     ...(siteName ? { siteName } : {}),
     ...article,
+    ...(tags?.length ? { tags: [...tags] } : {}),
   };
   // Same as the web app's applyLinkMetadata: the page's event time (and
   // venue, as `location`) schedules the new bookmark.

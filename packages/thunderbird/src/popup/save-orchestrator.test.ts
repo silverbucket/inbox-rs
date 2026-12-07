@@ -53,6 +53,18 @@ describe('runSaveEmail', () => {
     });
   });
 
+  it('puts the Tags field on the email, cleaned', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200 } as any);
+    const rs = makeRS(fetchImpl);
+
+    await runSaveEmail({ rs, ...baseParams, tags: 'Work, #follow-up work' });
+
+    const body = JSON.parse(fetchImpl.mock.calls[0]![1].body);
+    expect(body.tags).toEqual(['work', 'follow-up']);
+  });
+
   it('falls back to "Untitled email" when subject is empty', async () => {
     const fetchImpl = vi
       .fn()

@@ -1,8 +1,10 @@
 <!-- packages/web/src/components/CaptureBar.svelte -->
 <script lang="ts">
   import { autofocusIf } from '../lib/actions';
-  import { detectCaptureKind } from '../lib/capture-detect';
+  import type { CaptureOptions } from '../lib/capture';
+  import { detectCaptureKind, splitNoteTags } from '../lib/capture-detect';
   import { modLabel } from '../lib/platform';
+  import TagSuggest from './tags/TagSuggest.svelte';
 
   let {
     oncapture,
@@ -15,8 +17,12 @@
     focusOnMount = false,
     value = $bindable(''),
   }: {
-    oncapture: (raw: string) => void;
-    onopeneditor: (text: string) => void;
+    /** `options.readTags` is set when the text was typed, not pasted: only
+        then are its `#words` tags. */
+    oncapture: (raw: string, options?: CaptureOptions) => void;
+    /** ⌘/Ctrl-Enter: open the editor with the text. `#words` typed in a
+        one-line note arrive as `tags`, already taken out of the text. */
+    onopeneditor: (text: string, tags: string[]) => void;
     /** The ⊕ picker: opens the full add-entry form with the file pre-attached. */
     onfile: (file: File) => void;
     /** Drop/paste: store the staged file directly (chrome-less), with the
@@ -52,6 +58,19 @@
     detected.kind === 'bookmark' ? 'Save bookmark' : 'Save as note',
   );
   const pendingIsImage = $derived(!!pendingFile?.type.startsWith('image/'));
+
+  // `#words` typed in a one-line note become its tags. Text that was pasted
+  // or dropped in is content: a sentence or a tweet has hashtags of its own,
+  // so once any arrives the capture is stored exactly as it reads. Emptying
+  // the bar starts over.
+  let pasted = $state(false);
+  $effect(() => {
+    if (!value) pasted = false;
+  });
+  const readTags = $derived(!pasted && !pendingFile);
+  const typedTags = $derived(
+    readTags && detected.kind === 'note' ? splitNoteTags(detected.body).tags : [],
+  );
 
   function confirmPending() {
     if (!pendingFile) return;
@@ -94,13 +113,17 @@
         return;
       }
       e.preventDefault();
-      onopeneditor(value);
+      const typed =
+        readTags && detected.kind === 'note'
+          ? splitNoteTags(value)
+          : { body: value, tags: [] };
+      onopeneditor(typed.body, typed.tags);
       value = '';
       return;
     }
     if (detectCaptureKind(value).kind === 'empty') return;
     e.preventDefault();
-    oncapture(value);
+    oncapture(value, { readTags });
     value = '';
   }
 
@@ -119,7 +142,11 @@
     const imageFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
       f.type.startsWith('image/'),
     );
-    if (imageFiles.length === 0) return;
+    if (imageFiles.length === 0) {
+      // Text: the browser inserts it; note that it wasn't typed.
+      pasted = true;
+      return;
+    }
     e.preventDefault();
     stageFiles(imageFiles);
   }
@@ -202,9 +229,17 @@
       bind:value
       onkeydown={onKeydown}
       onpaste={onPaste}
+      oninput={(e) => {
+        // Text dragged into the field counts as pasted too.
+        if (e instanceof InputEvent && e.inputType === 'insertFromDrop') pasted = true;
+      }}
       onfocus={() => (focused = true)}
       onblur={() => (focused = false)}
     />
+    {#if readTags}
+      <!-- Suggests the tags already in use while a #word is typed. -->
+      <TagSuggest input={textInputEl ?? undefined} bind:value />
+    {/if}
     <button
       class="icon mic"
       type="button"
@@ -232,7 +267,7 @@
       <span class="sep">·</span>
       <span>⎋ Discard</span>
     {:else if focused && value.trim()}
-      <span>↵ {enterHint}</span>
+      <span>↵ {enterHint}{#if typedTags.length}, tagged {typedTags.map((t) => `#${t}`).join(' ')}{/if}</span>
       <span class="sep">·</span>
       <span>{mod}↵ Open editor</span>
       {#if onopentodo}

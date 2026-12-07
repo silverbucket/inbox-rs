@@ -71,8 +71,11 @@ collections. Mark a collection as a list (a watch list, say) to keep its
 todos off the Todos plan, optionally letting one column through as Someday.
 
 **Tags** — A card lives in one collection and can carry any number of tags.
-Type `#garden` in a todo's or a board card's title, or use the Tags row on
-an open card; tags you already use are suggested as you type. A board can be
+Type `#garden` in a todo's or a board card's title or in a note typed into
+the capture bar, or use the Tags row on an open card or in the add form;
+tags you already use are suggested as you type. Text you paste keeps its
+`#words` as text. The browser extension and the Thunderbird add-on have a
+Tags field too. A board can be
 narrowed to the cards carrying certain tags (click a tag on any card, or the
 chips above the columns), and `#garden` in search finds them anywhere.
 Settings › Tags renames, merges or removes a tag across every card.

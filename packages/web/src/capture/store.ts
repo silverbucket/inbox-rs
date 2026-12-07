@@ -13,7 +13,11 @@ import {
   type RSConfig,
 } from '@inbox-rs/rs-module/runtime';
 import { buildDocumentItem } from '../lib/build-item';
-import { bookmarkUrlFromText, detectCaptureKind } from '../lib/capture-detect';
+import {
+  bookmarkUrlFromText,
+  detectCaptureKind,
+  splitNoteTags,
+} from '../lib/capture-detect';
 import { generateThumbnail, THUMB_MIME_TYPE } from '../lib/thumbnail';
 
 /** The three ways to capture, plus files received via share/open-with. Maps
@@ -183,11 +187,23 @@ export type SharedLink = { url: string; title: string };
  * recognise it; anything else is a note. When the URL is the one the share
  * target received, the shared title labels the bookmark until a preview
  * fetch supplies the page's own.
+ *
+ * With `readTags`, the `#words` of a note typed on one line become its
+ * tags, as in the main app. The caller sets it only for text that was
+ * typed: shared or pasted text keeps its hashtags as content.
  */
-export function captureNote(text: string, shared?: SharedLink): CaptureRecord {
+export function captureNote(
+  text: string,
+  shared?: SharedLink,
+  options: { readTags?: boolean } = {},
+): CaptureRecord {
   const trimmed = text.trim();
   const id = crypto.randomUUID();
   const detected = detectCaptureKind(trimmed);
+  const typed =
+    options.readTags && detected.kind === 'note'
+      ? splitNoteTags(trimmed)
+      : { body: trimmed, tags: [] };
   const sharedTitle =
     detected.kind === 'bookmark' &&
     shared &&
@@ -206,8 +222,9 @@ export function captureNote(text: string, shared?: SharedLink): CaptureRecord {
       : {
           id,
           type: 'note',
-          title: noteTitleFromBody(trimmed) || 'Note',
-          body: trimmed,
+          title: noteTitleFromBody(typed.body) || 'Note',
+          body: typed.body,
+          ...(typed.tags.length ? { tags: typed.tags } : {}),
           createdAt: new Date().toISOString(),
         };
   const record = newRecord(

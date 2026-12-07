@@ -82,8 +82,51 @@ describe('CaptureBar', () => {
   it('emits oncapture with the raw text on plain Enter', () => {
     render();
     typeAndKey('remember the milk', {});
-    expect(oncapture).toHaveBeenCalledWith('remember the milk');
+    expect(oncapture).toHaveBeenCalledWith('remember the milk', {
+      readTags: true,
+    });
     expect(onopeneditor).not.toHaveBeenCalled();
+  });
+
+  it('says which tags a typed note will get, and asks for them to be read', () => {
+    render();
+    const input = host.querySelector('.text-input') as HTMLInputElement;
+    input.dispatchEvent(new FocusEvent('focus'));
+    type('buy seeds #garden');
+    expect(host.querySelector('.hint')?.textContent).toContain(
+      'tagged #garden',
+    );
+    key({});
+    expect(oncapture).toHaveBeenCalledWith('buy seeds #garden', {
+      readTags: true,
+    });
+  });
+
+  it('leaves the #words of pasted text alone', () => {
+    render();
+    const input = host.querySelector('.text-input') as HTMLInputElement;
+    input.dispatchEvent(new FocusEvent('focus'));
+    const e = new Event('paste', { bubbles: true }) as ClipboardEvent;
+    Object.defineProperty(e, 'clipboardData', { value: { files: [] } });
+    input.dispatchEvent(e);
+    type('Loving the new #svelte release');
+    expect(host.querySelector('.hint')?.textContent).not.toContain('tagged');
+    key({});
+    expect(oncapture).toHaveBeenCalledWith('Loving the new #svelte release', {
+      readTags: false,
+    });
+
+    // Emptying the bar starts over: the next note is typed.
+    typeAndKey('water the #garden', {});
+    expect(oncapture).toHaveBeenLastCalledWith('water the #garden', {
+      readTags: true,
+    });
+  });
+
+  it('sends a typed note to the editor with its tags taken out', () => {
+    render();
+    typeAndKey('plan the beds #garden', { ctrlKey: true });
+    expect(onopeneditor).toHaveBeenCalledWith('plan the beds', ['garden']);
   });
 
   it.each([
@@ -95,7 +138,7 @@ describe('CaptureBar', () => {
   ][])('emits onopeneditor on %s-Enter with the text', (_modifier, keys) => {
     render();
     typeAndKey('a longer thought', keys);
-    expect(onopeneditor).toHaveBeenCalledWith('a longer thought');
+    expect(onopeneditor).toHaveBeenCalledWith('a longer thought', []);
     expect(oncapture).not.toHaveBeenCalled();
   });
 
@@ -192,7 +235,7 @@ describe('CaptureBar', () => {
       altKey: true,
       shiftKey: true,
     });
-    expect(onopeneditor).toHaveBeenCalledWith('a longer thought');
+    expect(onopeneditor).toHaveBeenCalledWith('a longer thought', []);
     expect(oncapture).not.toHaveBeenCalled();
   });
 
@@ -309,6 +352,6 @@ describe('CaptureBar', () => {
     flushSync();
     expect(host.querySelector('.chip')).toBeNull();
     typeAndKey('just text', {});
-    expect(oncapture).toHaveBeenCalledWith('just text');
+    expect(oncapture).toHaveBeenCalledWith('just text', { readTags: false });
   });
 });

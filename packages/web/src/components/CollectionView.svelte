@@ -30,7 +30,11 @@
   import { flip } from 'svelte/animate';
   import { type DndEvent, dragHandleZone } from 'svelte-dnd-action';
   import ReorderGrip from './ReorderGrip.svelte';
-  import { captureDetected, captureFile } from '../lib/capture';
+  import {
+    type CaptureOptions,
+    captureDetected,
+    captureFile,
+  } from '../lib/capture';
   import { collectionDropTarget, startNativeDrag } from '../lib/collection-drop';
   import { COLLECTION_DRAG_MIME, draggingCollectionId, draggingItemId } from '../lib/drag';
   import {
@@ -129,15 +133,17 @@
 
   let addingType = $state<InboxItemType | null>(null);
   let prefillTitle = $state('');
+  /** Tags the add form starts with (typed in the capture bar). */
+  let prefillTags = $state<string[]>([]);
   let prefillFile = $state<File | undefined>(undefined);
   let showMoveMenu = $state(false);
 
   // References capture bar — mirrors the inbox, but everything it creates is
   // filed into this collection.
-  async function handleCapture(raw: string) {
+  async function handleCapture(raw: string, options: CaptureOptions = {}) {
     let res: Awaited<ReturnType<typeof captureDetected>>;
     try {
-      res = await captureDetected(raw, collection.id);
+      res = await captureDetected(raw, collection.id, options);
     } catch (error) {
       // e.g. the collection was deleted from another device mid-capture.
       console.error('Failed to capture into collection', error);
@@ -154,10 +160,18 @@
     });
   }
 
-  function handleOpenEditor(text: string) {
+  function handleOpenEditor(text: string, tags: string[] = []) {
     prefillFile = undefined;
     prefillTitle = text;
+    prefillTags = tags;
     addingType = 'note';
+  }
+
+  function closeAddForm() {
+    addingType = null;
+    prefillTitle = '';
+    prefillTags = [];
+    prefillFile = undefined;
   }
 
   function handleCaptureFile(file: File) {
@@ -727,9 +741,10 @@
     type={addingType}
     collectionId={collection.id}
     {prefillTitle}
+    {prefillTags}
     {prefillFile}
-    onclose={() => { addingType = null; prefillTitle = ''; prefillFile = undefined; }}
-    ondelete={async (item) => { await deleteItem(item.id, item); addingType = null; prefillTitle = ''; prefillFile = undefined; }}
+    onclose={closeAddForm}
+    ondelete={async (item) => { await deleteItem(item.id, item); closeAddForm(); }}
   />
 {/if}
 

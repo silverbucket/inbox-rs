@@ -185,6 +185,25 @@ describe('finishConnectFromRedirect', () => {
 });
 
 describe('capture history + delivery', () => {
+  it('reads the #words of a typed one-line note as tags, only when asked', () => {
+    const typed = captureNote('buy seeds #garden', undefined, {
+      readTags: true,
+    });
+    expect(typed.item).toMatchObject({
+      type: 'note',
+      title: 'buy seeds',
+      body: 'buy seeds',
+      tags: ['garden'],
+    });
+
+    // Shared or pasted text keeps its hashtags as content.
+    const shared = captureNote('Loving the new #svelte release');
+    expect(shared.item).toMatchObject({
+      body: 'Loving the new #svelte release',
+    });
+    expect(shared.item).not.toHaveProperty('tags');
+  });
+
   it('stores a lone URL as a bookmark so the main app treats it as a link', () => {
     const record = captureNote(' https://x.com/jack/status/20 ');
     expect(record.mode).toBe('note');

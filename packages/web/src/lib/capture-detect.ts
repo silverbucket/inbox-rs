@@ -4,6 +4,8 @@
  * that merely contains a URL), or empty. Pure — the single source of truth
  * shared by CaptureBar (desktop) and CaptureSheet (mobile).
  */
+import { splitTitleTags } from '@inbox-rs/rs-module';
+
 export type CaptureKind =
   | { kind: 'bookmark'; url: string }
   | { kind: 'note'; body: string }
@@ -16,6 +18,18 @@ export function detectCaptureKind(raw: string): CaptureKind {
   const url = bookmarkUrlFromText(text);
   if (url) return { kind: 'bookmark', url };
   return { kind: 'note', body: raw };
+}
+
+/**
+ * The `#words` of a note typed on one line, taken out of it as tags. Text
+ * with a line break is left whole: several lines are writing, and a `#` in
+ * them is content. So is anything pasted, which the caller never sends here
+ * (a pasted sentence or tweet has hashtags of its own).
+ */
+export function splitNoteTags(body: string): { body: string; tags: string[] } {
+  if (/[\r\n]/.test(body.trim())) return { body, tags: [] };
+  const { title, tags } = splitTitleTags(body);
+  return tags.length ? { body: title, tags } : { body, tags: [] };
 }
 
 /** Return a normalized URL only when the complete value is a single bookmark URL. */

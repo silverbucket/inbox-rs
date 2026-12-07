@@ -3,7 +3,30 @@ import {
   bookmarkUrlFromNoteBody,
   bookmarkUrlFromText,
   detectCaptureKind,
+  splitNoteTags,
 } from './capture-detect';
+
+describe('splitNoteTags', () => {
+  it('takes the #words out of a one-line note', () => {
+    expect(splitNoteTags('buy seeds #garden')).toEqual({
+      body: 'buy seeds',
+      tags: ['garden'],
+    });
+  });
+
+  it('leaves text without tags, or of several lines, exactly as it is', () => {
+    expect(splitNoteTags('  just a  thought ')).toEqual({
+      body: '  just a  thought ',
+      tags: [],
+    });
+    const lines = 'Agenda\n#garden beds';
+    expect(splitNoteTags(lines)).toEqual({ body: lines, tags: [] });
+    expect(splitNoteTags('Fix issue #123')).toEqual({
+      body: 'Fix issue #123',
+      tags: [],
+    });
+  });
+});
 
 describe('detectCaptureKind', () => {
   it('treats empty / whitespace as empty', () => {

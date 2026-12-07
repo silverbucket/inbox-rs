@@ -188,6 +188,47 @@ describe('captureDetected', () => {
     expect(storeItem).toHaveBeenCalledOnce();
   });
 
+  it('reads the #words of a typed one-line note as its tags', async () => {
+    const res = await captureDetected('buy seeds #garden #Weekend', undefined, {
+      readTags: true,
+    });
+    expect(storeItem.mock.calls[0][0]).toMatchObject({
+      type: 'note',
+      title: 'buy seeds',
+      body: 'buy seeds',
+      tags: ['garden', 'weekend'],
+    });
+    expect(res?.item.tags).toEqual(['garden', 'weekend']);
+  });
+
+  it('stores pasted text unchanged, #words and all', async () => {
+    const text = 'Loving the new #svelte release';
+    await captureDetected(text, undefined, { readTags: false });
+    const stored = storeItem.mock.calls[0][0] as { body: string };
+    expect(stored.body).toBe(text);
+    expect(stored).not.toHaveProperty('tags');
+  });
+
+  it('leaves the #words of several typed lines in the text', async () => {
+    const text = 'Meeting notes\n#1 budget\n#next steps';
+    await captureDetected(text, undefined, { readTags: true });
+    const stored = storeItem.mock.calls[0][0] as { body: string };
+    expect(stored.body).toBe(text);
+    expect(stored).not.toHaveProperty('tags');
+  });
+
+  it('never reads a link for tags, and gives any capture the tags asked for', async () => {
+    const res = await captureDetected('https://example.com/#intro', undefined, {
+      readTags: true,
+      tags: ['Garden'],
+    });
+    expect(res?.item).toMatchObject({
+      type: 'bookmark',
+      url: 'https://example.com/#intro',
+      tags: ['garden'],
+    });
+  });
+
   it('is a no-op for empty input', async () => {
     expect(await captureDetected('   ')).toBeNull();
     expect(storeItem).not.toHaveBeenCalled();
