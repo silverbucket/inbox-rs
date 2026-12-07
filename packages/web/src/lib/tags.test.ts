@@ -80,6 +80,10 @@ describe('splitTitleTags', () => {
     }
   });
 
+  it('leaves a title without tags exactly as typed', () => {
+    expect(splitTitleTags('  a  b ').title).toBe('a  b');
+  });
+
   it('keeps a title that is nothing but tags', () => {
     expect(splitTitleTags('#garden')).toEqual({ title: '#garden', tags: [] });
   });

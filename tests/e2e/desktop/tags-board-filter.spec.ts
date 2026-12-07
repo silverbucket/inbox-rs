@@ -88,19 +88,44 @@ test('tags typed in titles filter a board, and stick to new cards', async ({
     '#weekend',
   ]);
 
-  // A tag already in use is offered while it is typed; Enter takes it,
-  // and only the next Enter adds the card.
+  // A tag already in use is offered while it is typed. Tab completes it;
+  // Enter alone still just adds the card, with the tag as typed.
   const idea = column(page, 'Idea');
   await idea.getByRole('button', { name: 'Add to Idea' }).click();
   const input = page.getByLabel('New card in Idea');
   await input.pressSequentially('Compost bin #ga');
   const options = page.getByRole('listbox', { name: 'Tags' });
   await expect(options.getByRole('option')).toHaveText([/#garden/]);
-  await input.press('Enter');
+  await input.press('Tab');
   await expect(input).toHaveValue('Compost bin #garden ');
+  // The arrow keys choose among several, and Enter takes the chosen one.
+  // Here: the second of the tags not already in the title.
+  await input.pressSequentially('#');
+  await expect(options.getByRole('option')).toHaveText([
+    /#kitchen/,
+    /#weekend/,
+  ]);
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await expect(options.getByRole('option').nth(1)).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await input.press('Enter');
+  await expect(input).toHaveValue('Compost bin #garden #weekend ');
   await expect(idea.locator('li.card')).toHaveCount(1);
   await input.press('Enter');
   await expect(idea.locator('li.card')).toHaveCount(2);
+
+  // Until a suggestion is chosen, Enter adds the card with the tag as
+  // typed: a new tag that starts like an existing one is not replaced.
+  await input.pressSequentially('Seedlings #gard');
+  await expect(options.getByRole('option')).toHaveText([/#garden/]);
+  await input.press('Enter');
+  await expect(idea.locator('li.card')).toHaveCount(3);
+  await expect(
+    idea.locator('li.card', { hasText: 'Seedlings' }).locator('button.tag'),
+  ).toHaveText(['#gard']);
   await input.press('Escape');
 
   // Pick #garden: other cards leave, and each column says how many it hides.
@@ -111,15 +136,19 @@ test('tags typed in titles filter a board, and stick to new cards', async ({
     'Compost bin',
   ]);
   await expect(column(page, 'Unsorted').locator('.count')).toHaveText('1 of 3');
-  await expect(filter.getByRole('status')).toContainText('3 of 5 cards');
+  await expect(filter.getByRole('status')).toContainText('3 of 6 cards');
   // A tag no remaining card also has can't be added to the filter.
   await expect(filter.getByRole('button', { name: /#kitchen/ })).toBeDisabled();
 
   // A second tag narrows further; clicking it on a card works like its chip.
   await column(page, 'Idea')
     .locator('li.card button.tag', { hasText: '#weekend' })
+    .first()
     .click();
-  expect(await titles(page, 'Idea')).toEqual(['Prune the apple tree']);
+  expect(await titles(page, 'Idea')).toEqual([
+    'Prune the apple tree',
+    'Compost bin',
+  ]);
   await expect(column(page, 'Unsorted')).toContainText('No cards here match.');
   await filter.getByRole('button', { name: /#weekend/ }).click();
 
@@ -173,7 +202,8 @@ test('tags typed in titles filter a board, and stick to new cards', async ({
     'Tile samples': ['kitchen'],
     'Call the electrician': ['kitchen'],
     'Prune the apple tree': ['garden', 'weekend'],
-    'Compost bin': ['garden'],
+    'Compost bin': ['garden', 'weekend'],
+    Seedlings: ['gard'],
     'Mow the lawn': ['garden'],
   });
 

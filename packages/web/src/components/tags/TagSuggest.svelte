@@ -3,10 +3,10 @@
    * Suggests the tags you already use while a `#word` is being typed in a
    * title field. Attach it to the input; it draws a small list under it.
    *
-   * Arrow keys choose, Enter or Tab takes the highlighted tag, Escape puts
-   * the list away, and typing on (a space ends the word) keeps what was
-   * typed. With nothing to suggest the field behaves as it always did: a
-   * new `#word` simply becomes a new tag when the title is saved.
+   * Tab completes with the first suggestion; the arrow keys choose one and
+   * Enter then takes it; Escape puts the list away. Until a suggestion is
+   * chosen, Enter does what it always did in the field, so a new tag that
+   * happens to start like an existing one is kept as typed.
    */
   import { tick } from 'svelte';
   import { allTags } from '../../lib/tag-actions';
@@ -25,7 +25,8 @@
   let caret = $state(0);
   let focused = $state(false);
   let dismissed = $state(false);
-  let highlighted = $state(0);
+  /** The chosen suggestion; -1 until an arrow key picks one. */
+  let highlighted = $state(-1);
   let position = $state({ top: 0, left: 0, width: 0 });
 
   const typing = $derived(focused && !dismissed ? tagAtCaret(value, caret) : null);
@@ -38,9 +39,6 @@
     return found.length === 1 && found[0].tag === typing.fragment ? [] : found;
   });
   const open = $derived(suggestions.length > 0);
-  const isNew = $derived(
-    !!typing && /\p{L}/u.test(typing.fragment) && !$allTags.some((t) => t.tag === typing.fragment),
-  );
 
   function place() {
     if (!input) return;
@@ -51,9 +49,16 @@
   function sync() {
     if (!input) return;
     caret = input.selectionStart ?? input.value.length;
-    highlighted = 0;
     place();
   }
+
+  // A different word being typed starts the choice over. Not on every key
+  // release: letting go of an arrow key must not undo what it chose.
+  const fragment = $derived(typing?.fragment);
+  $effect(() => {
+    void fragment;
+    highlighted = -1;
+  });
 
   async function accept(tag: string) {
     if (!typing || !input) return;
@@ -73,13 +78,18 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       e.stopPropagation();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      highlighted = (highlighted + step + suggestions.length) % suggestions.length;
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
-      // Before the form's own Enter, which would save the half-typed tag.
+      const n = suggestions.length;
+      highlighted =
+        highlighted < 0
+          ? e.key === 'ArrowDown'
+            ? 0
+            : n - 1
+          : (highlighted + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    } else if (e.key === 'Tab' || (e.key === 'Enter' && highlighted >= 0)) {
+      // Before the field's own handling, which would save the title.
       e.preventDefault();
       e.stopPropagation();
-      void accept(suggestions[highlighted].tag);
+      void accept(suggestions[Math.max(highlighted, 0)].tag);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -128,7 +138,9 @@
     const el = input;
     if (!el || !open) return;
     el.setAttribute('aria-controls', listId);
-    el.setAttribute('aria-activedescendant', `${listId}-${highlighted}`);
+    if (highlighted >= 0) {
+      el.setAttribute('aria-activedescendant', `${listId}-${highlighted}`);
+    }
     return () => {
       el.removeAttribute('aria-controls');
       el.removeAttribute('aria-activedescendant');
@@ -172,9 +184,7 @@
         <span>#{s.tag}</span><span class="n">{s.count}</span>
       </li>
     {/each}
-    {#if isNew && typing}
-      <li class="new" role="presentation">Space keeps “#{typing.fragment}” as a new tag</li>
-    {/if}
+    <li class="hint" role="presentation">Tab to complete</li>
   </ul>
 {/if}
 
@@ -210,10 +220,17 @@
     color: var(--text-muted);
   }
 
-  li.new {
+  li.hint {
     color: var(--text-muted);
-    font-size: 0.8rem;
+    font-size: 0.76rem;
     cursor: default;
+  }
+
+  @media (hover: none) {
+    /* No Tab key to speak of: a tap takes a suggestion. */
+    li.hint {
+      display: none;
+    }
   }
 
   @media (hover: none) {

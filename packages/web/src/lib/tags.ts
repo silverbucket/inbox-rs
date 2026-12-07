@@ -71,7 +71,8 @@ export function splitTitleTags(text: string): {
     })
     .replace(/\s+/g, ' ')
     .trim();
-  if (!title) return { title: text.trim(), tags: [] };
+  // Nothing taken out: the title is left exactly as typed.
+  if (!title || !tags.length) return { title: text.trim(), tags: [] };
   return { title, tags: cleanTags(tags) };
 }
 
