@@ -1,5 +1,7 @@
 import Link from '@tiptap/extension-link';
 import type { Mark, Node } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { externalHref, openOutsideApp } from './external-link';
 
 /** The part of the markdown serializer state this file uses. */
 interface SerializerState {
@@ -55,6 +57,36 @@ export const MarkdownLink = Link.extend({
   // would all become the link.)
   inclusive() {
     return false;
+  },
+
+  // The stock click handler opens a link with `window.open`. The installed
+  // app loads an address opened that way inside itself, not in the
+  // browser, so the plugin below follows links instead.
+  addOptions() {
+    const parent = this.parent?.();
+    return { ...(parent as NonNullable<typeof parent>), openOnClick: false };
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      ...(this.parent?.() ?? []),
+      new Plugin({
+        key: new PluginKey('openLinkOutsideApp'),
+        props: {
+          handleClick: (view, _pos, event) => {
+            if (event.button !== 0) return false;
+            const link = (event.target as Element | null)?.closest?.('a');
+            if (!link || !view.dom.contains(link)) return false;
+            const href = link.getAttribute('href') ?? '';
+            // One of the app's own pages opens as the app, in its own tab,
+            // so the text being edited here is left alone.
+            const url = href.startsWith('#') ? link.href : externalHref(href);
+            if (url) openOutsideApp(url);
+            return true;
+          },
+        },
+      }),
+    ];
   },
 
   addStorage() {
