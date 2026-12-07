@@ -188,6 +188,8 @@ test('web addresses in a note are links, and one pasted on its own line gets a p
   const linkTab = await fromLink;
   await expect(linkTab).toHaveURL(URL_PASTED);
   expect(context.pages()).toHaveLength(2);
+  // With no tie back to the app's window, as for any followed link.
+  expect(await linkTab.evaluate(() => window.opener)).toBeNull();
   await linkTab.close();
 
   // So does the card.
@@ -225,6 +227,65 @@ test('web addresses in a note are links, and one pasted on its own line gets a p
   expect(asked, 'no repeat lookups').toEqual([URL_PASTED]);
 
   assertNoConsoleErrors(log);
+  await context.close();
+});
+
+test('every link in a note opens outside the app, however it is written', async ({
+  context,
+  freshRsUser,
+  freshRsToken,
+  webOrigin,
+}) => {
+  // A link with no `https://`, and one written as HTML: neither gets the
+  // new-tab treatment a plain web address does unless the app adds it.
+  const note: NoteItem = {
+    ...NOTE,
+    id: 'note-odd-links-1',
+    title: 'Odd links',
+    body: 'See [the docs](docs.example.test) or <a href="https://docs.example.test/guides">the guides</a>.',
+  };
+  await putInboxItem(freshRsUser, freshRsToken, { item: note });
+  await seedRsSession(context, freshRsUser, freshRsToken, {
+    clientOrigin: webOrigin,
+  });
+  await mockPreviewService(context);
+  const page = await context.newPage();
+  await page.goto(webOrigin);
+  await page.waitForLoadState('networkidle');
+  await page.getByRole('button', { name: `Open ${note.title}` }).click();
+  const dialog = page.getByRole('dialog');
+  const appUrl = page.url();
+
+  /** Click a link; it must open `url` in a tab of its own, cut off from the app. */
+  const opensOutside = async (link: Locator, url: string) => {
+    const opened = context.waitForEvent('page');
+    await link.click();
+    const tab = await opened;
+    await expect(tab).toHaveURL(url);
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
+    await tab.close();
+    expect(page.url(), 'the app stays where it was').toBe(appUrl);
+    await expect(dialog).toBeVisible();
+  };
+
+  // In the editor, where a note opens.
+  const editor = dialog.locator('.tiptap-editor');
+  await opensOutside(
+    editor.getByRole('link', { name: 'the docs' }),
+    'https://docs.example.test/',
+  );
+
+  // And in the rendered text.
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  const rendered = dialog.locator('.preview-wrap');
+  await opensOutside(
+    rendered.getByRole('link', { name: 'the docs' }),
+    'https://docs.example.test/',
+  );
+  await opensOutside(
+    rendered.getByRole('link', { name: 'the guides' }),
+    'https://docs.example.test/guides',
+  );
   await context.close();
 });
 

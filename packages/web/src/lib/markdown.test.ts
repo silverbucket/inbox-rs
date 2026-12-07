@@ -81,6 +81,44 @@ describe('renderMarkdown', () => {
     expect(html).toContain(
       '<a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">https://example.com/a?b=1&amp;c=2</a>',
     );
-    expect(html).toContain('<a href="mailto:sam@example.com">mail</a>');
+    expect(html).toContain(
+      '<a href="mailto:sam@example.com" target="_blank" rel="noopener noreferrer">mail</a>',
+    );
+  });
+
+  it('never lets a link load in place of the app, however it is written', async () => {
+    const html = await renderMarkdown(
+      [
+        // Raw HTML, with and without its own ideas about where to open.
+        '<a href="https://example.com/raw">raw</a>',
+        '<a href="https://example.com/self" target="_self" rel="opener">self</a>',
+        // No scheme: a host name is a web address, anything else is not a link.
+        '[bare](example.com/page "A title")',
+        '[relative](notes/today)',
+        '[root](/settings)',
+        // An empty address is the app's own, too.
+        '[empty]()',
+      ].join('\n\n'),
+    );
+    expect(html).toContain(
+      '<a href="https://example.com/raw" target="_blank" rel="noopener noreferrer">raw</a>',
+    );
+    expect(html).toContain(
+      '<a href="https://example.com/self" rel="noopener noreferrer" target="_blank">self</a>',
+    );
+    expect(html).toContain(
+      '<a href="https://example.com/page" title="A title" target="_blank" rel="noopener noreferrer">bare</a>',
+    );
+    expect(html).toContain('<a>relative</a>');
+    expect(html).toContain('<a>root</a>');
+    expect(html).toContain('<a>empty</a>');
+  });
+
+  it("leaves the app's own pages to open in place", async () => {
+    const html = await renderMarkdown(
+      '[todos](#/todos) and <a href="#/item/abc-1" target="_blank">item</a>',
+    );
+    expect(html).toContain('<a href="#/todos">todos</a>');
+    expect(html).toContain('<a href="#/item/abc-1">item</a>');
   });
 });

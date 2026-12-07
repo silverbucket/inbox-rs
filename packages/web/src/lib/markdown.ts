@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import type { LanguageFn } from 'highlight.js';
 import hljs from 'highlight.js/lib/core';
 import { Marked, type Tokens } from 'marked';
+import { externalHref } from './external-link';
 import { itemHref, itemIdFromHref } from './item-links';
 
 // `satisfies` keeps the literal checked against DOMPurify's Config while
@@ -35,9 +36,28 @@ const MARKDOWN_SANITIZE_OPTIONS = {
     'base',
   ],
   FORBID_ATTR: ['style'],
-  // DOMPurify drops `target` by default; web links carry it (see below).
-  ADD_ATTR: ['target'],
 } satisfies DOMPurifyConfig;
+
+// Every link that leads out of the app opens in a new tab, cut off from the
+// app's window, so following it never replaces the app (and a half-written
+// entry with it). Done here, on the sanitized output, so it holds however
+// the link was written: as markdown, as a bare address, or as raw HTML.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName !== 'A') return;
+  node.removeAttribute('target');
+  const href = node.getAttribute('href');
+  // The app's own pages, links to other items among them.
+  if (href === null || href.startsWith('#')) return;
+  const external = externalHref(href);
+  if (!external) {
+    // Relative to the app: it would load the app again. Leave the text.
+    node.removeAttribute('href');
+    return;
+  }
+  node.setAttribute('href', external);
+  node.setAttribute('target', '_blank');
+  node.setAttribute('rel', 'noopener noreferrer');
+});
 
 export const langModules: Record<
   string,
@@ -132,19 +152,13 @@ export async function renderMarkdown(source: string): Promise<string> {
     // step with the target's title (see lib/item-link-live.ts).
     link(
       this: { parser: { parseInline(tokens: Tokens.Generic[]): string } },
-      { href, title, tokens }: Tokens.Link,
+      { href, tokens }: Tokens.Link,
     ) {
       const id = itemIdFromHref(href);
       const attr = (value: string) =>
         value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-      if (id) {
-        return `<a class="item-link" data-item-id="${attr(id)}" href="${itemHref(id)}">${this.parser.parseInline(tokens)}</a>`;
-      }
-      // A web link opens in a new tab, so following it never replaces the
-      // app (and a half-written entry with it).
-      if (!/^https?:\/\//i.test(href)) return false;
-      const titleAttr = title ? ` title="${attr(title)}"` : '';
-      return `<a href="${attr(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens)}</a>`;
+      if (!id) return false;
+      return `<a class="item-link" data-item-id="${attr(id)}" href="${itemHref(id)}">${this.parser.parseInline(tokens)}</a>`;
     },
   };
 
