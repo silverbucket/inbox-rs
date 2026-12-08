@@ -80,7 +80,20 @@ describe('ViewCardModal actions menu', () => {
       props: { item: renderedItem, onclose },
     });
     flushSync();
+    return component;
   }
+
+  it('does not close again if navigation removes the card during its Back action', async () => {
+    const card = render();
+    const back = host.querySelector(
+      '[title="Back (Esc)"]',
+    ) as HTMLButtonElement;
+    back.click();
+    await unmount(card);
+    component = undefined;
+
+    expect(onclose).not.toHaveBeenCalled();
+  });
 
   it.each([
     true,

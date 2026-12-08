@@ -29,17 +29,17 @@ const LYRICS = Array.from({ length: 16 }, (_, verse) =>
   ].join('\n'),
 ).join('\n\n');
 
+const SONG = {
+  id: 'e2e-reader-song',
+  type: 'note',
+  title: TITLE,
+  body: LYRICS,
+  createdAt: '2024-01-01T00:00:00.000Z',
+} as const;
+
 const test_ = test.extend<{ songPage: Page }>({
   songPage: async ({ context, freshRsUser, freshRsToken, webOrigin }, use) => {
-    await putInboxItem(freshRsUser, freshRsToken, {
-      item: {
-        id: 'e2e-reader-song',
-        type: 'note',
-        title: TITLE,
-        body: LYRICS,
-        createdAt: '2024-01-01T00:00:00.000Z',
-      },
-    });
+    await putInboxItem(freshRsUser, freshRsToken, { item: SONG });
     await seedRsSession(context, freshRsUser, freshRsToken, {
       clientOrigin: webOrigin,
     });
@@ -143,6 +143,77 @@ test_(
     await expect
       .poll(() => page.evaluate(() => window.history.state?.reader))
       .toBeUndefined();
+  },
+);
+
+test_(
+  'browser Back closes a card and stays in Inbox',
+  async ({ songPage: page }) => {
+    await page.goto('/#/collections');
+    const tabs = page.getByRole('navigation', { name: 'Primary (mobile)' });
+    await tabs.getByRole('button', { name: /^Inbox/ }).tap();
+    const card = page.getByRole('button', { name: `Open ${TITLE}` });
+    const dialog = page.getByRole('dialog');
+
+    await card.tap();
+    await expect(dialog).toBeVisible();
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toBeVisible();
+
+    await card.tap();
+    await dialog.getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toBeVisible();
+    await page.goBack();
+    await expect(
+      tabs.getByRole('button', { name: 'Collections' }),
+    ).toHaveAttribute('aria-current', 'page');
+  },
+);
+
+test_(
+  'Back from a reader link returns to the source card, then Inbox',
+  async ({ songPage: page, freshRsUser, freshRsToken }) => {
+    const target = { ...SONG, id: 'e2e-reader-target', title: 'Second song' };
+    await putInboxItem(freshRsUser, freshRsToken, { item: target });
+    await putInboxItem(freshRsUser, freshRsToken, {
+      item: {
+        ...SONG,
+        body: `[${target.title}](#/item/${target.id})\n\n${LYRICS}`,
+      },
+    });
+    const reader = await openReader(page);
+    await reader.getByRole('link', { name: target.title }).tap();
+    const title = page.getByRole('textbox', { name: 'Title' });
+    await expect(title).toHaveValue(target.title);
+    await expect(reader).toHaveCount(0);
+
+    await page.goBack();
+    await expect(title).toHaveValue(TITLE);
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: `Open ${TITLE}` }),
+    ).toBeVisible();
+  },
+);
+
+test_(
+  'Back still closes the card after going Forward to a closed reader',
+  async ({ songPage: page }) => {
+    const reader = await openReader(page);
+    await page.goBack();
+    await expect(reader).toHaveCount(0);
+    await page.goForward();
+    await expect(reader).toHaveCount(0);
+
+    const card = page.getByRole('dialog');
+    await card.getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(card).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: `Open ${TITLE}` }),
+    ).toBeVisible();
   },
 );
 
