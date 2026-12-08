@@ -398,6 +398,34 @@ describe('keepBookmarkArticle', () => {
     expect(get(articleNotes)[item.id].state).toBe('storage');
   });
 
+  it('keeps a file the bookmark came to point at, even when its own write was refused', async () => {
+    const item = bookmark();
+    const path = `files/${item.id}.article.md`;
+    // A sync delivers the pointer while the file is being written.
+    storeArticleText.mockImplementation(async () => {
+      state.items = {
+        ...state.items,
+        [item.id]: { ...item, articlePath: path },
+      };
+      state.updateFails = true;
+    });
+    await expect(
+      storeBookmarkArticle(item, article() as never, true),
+    ).rejects.toThrow('write refused');
+    expect(removeFile).not.toHaveBeenCalled();
+  });
+
+  it('asking from the card is not swallowed by a fetch that was still waiting for the first sync', async () => {
+    state.synced = false;
+    const item = bookmark();
+    // The automatic attempt is under way when the button is pressed.
+    const automatic = keepBookmarkArticle(item);
+    const asked = keepBookmarkArticle(item, true);
+    await expect(automatic).resolves.toBe('unavailable');
+    await expect(asked).resolves.toBe('saved');
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for the first sync before a fetch nobody asked for, but not when asked', async () => {
     state.synced = false;
     const item = bookmark();

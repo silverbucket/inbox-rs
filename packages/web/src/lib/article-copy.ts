@@ -270,6 +270,13 @@ export async function storeBookmarkArticle(
   const before = get(items)[item.id];
   if (!wanted(before)) return false;
   const replacing = before.articlePath === path;
+  /** The file must not outlive a bookmark that does not point at it. */
+  const removeUnlessPointedAt = async () => {
+    const live = get(items)[item.id];
+    if (!(live?.type === 'bookmark' && live.articlePath === path)) {
+      await removeFile(path);
+    }
+  };
   await storeArticleText(path, article.markdown, replacing);
   const updated = await updateItem(item.id, (current) => {
     if (!wanted(current)) return null;
@@ -283,16 +290,12 @@ export async function storeBookmarkArticle(
     };
   }).catch(async (e) => {
     // A file just created has no bookmark pointing at it, and nothing on
-    // the card would ever remove it. A replaced one is still the copy.
-    if (!replacing) await removeFile(path);
+    // the card would ever remove it.
+    await removeUnlessPointedAt();
     throw e;
   });
   if (!updated) {
-    // The file must not outlive a bookmark that does not point at it.
-    const live = get(items)[item.id];
-    if (!(live?.type === 'bookmark' && live.articlePath === path)) {
-      await removeFile(path);
-    }
+    await removeUnlessPointedAt();
     return false;
   }
   // A copy kept under another name has nothing pointing at it now.
@@ -394,8 +397,12 @@ export function keepBookmarkArticle(
   if (running) {
     return asked
       ? running.then(
+          // Turned down, or never sent (it was still waiting for the first
+          // sync): asking is a request of its own.
           (result) =>
-            result === 'unsure' ? keepBookmarkArticle(item, true) : result,
+            result === 'unsure' || result === 'unavailable'
+              ? keepBookmarkArticle(item, true)
+              : result,
           () => keepBookmarkArticle(item, true),
         )
       : running;
