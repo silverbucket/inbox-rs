@@ -8,6 +8,7 @@
   import { onDestroy, onMount } from 'svelte';
   import {
     allTodos, visibleTodos, visibleOnCalendarTodos, reorderTodosGlobal,
+    spliceIntoOrder,
     collections, sortedGroups, appConfig, updateConfig,
     clearSessionVisibleTodos, setItemPlan,
   } from '../lib/stores';
@@ -65,12 +66,15 @@
   // (Today, Plan, Board, Calendar) and every section count follows it.
   // A tag no todo carries any more stops filtering, for good.
   const everyTodo = $derived($visibleTodos);
-  const filter = $derived(pruneFilter(picked, everyTodo));
+  // Todos moved to a calendar are listed here too (collapsed), and their
+  // tags can be picked: a tag only they carry is still a tag in use.
+  const everyListed = $derived([...everyTodo, ...$visibleOnCalendarTodos]);
+  const filter = $derived(pruneFilter(picked, everyListed));
   $effect(() => {
     if (filter !== picked) picked = filter;
   });
   const filtering = $derived(isFiltering(filter));
-  const hasTags = $derived(everyTodo.some((t) => itemTags(t).length > 0));
+  const hasTags = $derived(everyListed.some((t) => itemTags(t).length > 0));
   const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
   const todos = $derived(
     filtering ? everyTodo.filter((t) => matchesTagFilter(t, filter)) : everyTodo,
@@ -262,11 +266,22 @@
         pendingArrivals.clear();
         return;
       }
+      const shown = [
+        ...dueTodos.map(t => t.id),
+        ...HORIZON_ORDER.flatMap(s => (dndSections[s] ?? []).map(t => t.id)),
+      ];
       const job: SettleJob = {
-        order: [
-          ...dueTodos.map(t => t.id),
-          ...HORIZON_ORDER.flatMap(s => (dndSections[s] ?? []).map(t => t.id)),
-        ],
+        // While a tag filter hides some todos they keep their places: the
+        // order written is the whole list, with the todos on screen
+        // rearranged among the places they held. (Written as dragged, a
+        // list with no saved order yet would drop the hidden ones to the
+        // end.)
+        order: filtering
+          ? spliceIntoOrder(
+              everyTodo.filter(t => !t.completed).map(t => t.id),
+              shown,
+            )
+          : shown,
         arrivals: [...pendingArrivals.entries()],
       };
       pendingArrivals.clear();
@@ -608,7 +623,11 @@
     {@render todoToolbar()}
     {#if hasTags}
       <div class="tag-filter-row">
-        <TagFilterBar items={everyTodo} {filter} shown={todos.length} nouns={['todo', 'todos']} onchange={(next) => (picked = next)} />
+        <!-- Counts every todo the page holds, whichever view is showing a
+             part of them: done ones and those moved to a calendar too.
+             The same list decides which tags can be picked and when a
+             filter is dropped, so the three never disagree. -->
+        <TagFilterBar items={everyListed} {filter} shown={todos.length + onCalendarTodos.length} nouns={['todo', 'todos']} onchange={(next) => (picked = next)} />
       </div>
     {/if}
 

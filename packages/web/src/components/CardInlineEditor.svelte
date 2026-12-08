@@ -2,7 +2,9 @@
   import type { InboxItem } from '@inbox-rs/rs-module';
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import {
+    applyCardDraft,
     applyCardEdits,
+    baselineAfterSave,
     clearCardDraft,
     createCardDraft,
     draftsEqual,
@@ -115,6 +117,9 @@
     saveTimer = setTimeout(() => void persist().catch(() => {}), 700);
   }
 
+  /** The save under way: its snapshot and the baseline it measured against. */
+  let writing: { written: CardDraft; against: CardDraft } | null = null;
+
   async function persist(): Promise<void> {
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -131,20 +136,36 @@
     const snapshot = $state.snapshot(draft);
     const synced = $state.snapshot(syncedDraft);
     const target = currentItem;
+    writing = { written: snapshot, against: synced };
     status = 'saving';
     // Applied to the card as it is stored when this write's turn comes, not
     // to the copy held here: a tag, pin or schedule written a moment ago may
     // still be ahead of us in the card's queue, and storing our older copy
     // would undo it (#424). A card that is no longer in the store is still
-    // written, from the copy we hold: the save on teardown relies on that.
+    // written, from the copy we hold and with everything on screen: the
+    // save on teardown relies on that, and there is no stored card to
+    // tell the user's fields from anyone else's.
     savePromise = updateItem(target.id, (stored) =>
-      applyCardEdits(stored ?? target, snapshot, synced),
+      stored
+        ? applyCardEdits(stored, snapshot, synced)
+        : applyCardDraft(target, snapshot),
     ).then(() => {});
     try {
       await savePromise;
+      // What was just written is what the card now holds, also when more
+      // was typed while it was being written: the next save measures the
+      // newer text against this, not against the card as it was before.
+      // (Otherwise typing a field back to its old value during the save
+      // would look like no edit at all, and the value just written stayed.)
+      // Fields this save did not write keep the baseline they have now: the
+      // store may have shown a newer value for them while it was in flight.
+      syncedDraft = baselineAfterSave(
+        $state.snapshot(syncedDraft),
+        snapshot,
+        synced,
+      );
       if (revision === savingRevision) {
         persistedRevision = savingRevision;
-        syncedDraft = structuredClone(snapshot);
         clearCardDraft(target.id, localStorage);
         status = 'saved';
       } else {
@@ -157,6 +178,7 @@
       throw error;
     } finally {
       savePromise = null;
+      writing = null;
     }
   }
 
@@ -240,7 +262,16 @@
     currentItem = external;
     untrack(() => {
       if (revision > persistedRevision) {
-        const merged = mergeExternalCardDraft(draft, syncedDraft, external);
+        const merged = mergeExternalCardDraft(
+          draft,
+          syncedDraft,
+          external,
+          writing ?? undefined,
+        );
+        // What the store shows is the new baseline: a field taken from it
+        // here is not an edit of the user's, and must not be written back
+        // over a still newer value at the next save.
+        syncedDraft = createCardDraft(external);
         if (merged) {
           draft = merged;
           noteExternalDraftChange();

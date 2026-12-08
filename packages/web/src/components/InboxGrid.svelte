@@ -48,12 +48,15 @@
   // what Process inbox walks. A tag no inbox card carries any more stops
   // filtering, for good.
   const everyItem = $derived($sortedItems);
-  const filter = $derived(pruneFilter(picked, everyItem));
+  // Archived cards are listed here too (collapsed), and their tags can be
+  // picked: a tag only they carry is still a tag in use.
+  const everyListed = $derived([...everyItem, ...$archivedItems]);
+  const filter = $derived(pruneFilter(picked, everyListed));
   $effect(() => {
     if (filter !== picked) picked = filter;
   });
   const filtering = $derived(isFiltering(filter));
-  const hasTags = $derived(everyItem.some((i) => itemTags(i).length > 0));
+  const hasTags = $derived(everyListed.some((i) => itemTags(i).length > 0));
   const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
   const inboxItems = $derived(
     filtering ? everyItem.filter((i) => matchesTagFilter(i, filter)) : everyItem,
@@ -110,7 +113,9 @@
   // An inbox card can repeat one that is already filed, not only another
   // inbox card.
   const duplicates = $derived(
-    findDuplicates(inboxItems, outsideInbox($items, $collections)),
+    // The whole inbox, not what the tag filter shows: a card is a duplicate
+    // of another whether or not that other one is on screen.
+    findDuplicates(everyItem, outsideInbox($items, $collections)),
   );
   /** The card and its copies shown side by side, or null. */
   let comparing = $state<string[] | null>(null);
@@ -211,6 +216,14 @@
   });
 </script>
 
+<!-- Counts every card listed on the page, archived ones too: their tags
+     can be picked, and the cards they match are shown below. -->
+{#snippet tagFilterRow()}
+  <div class="tag-filter-row">
+    <TagFilterBar items={everyListed} {filter} shown={inboxItems.length + archived.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
+  </div>
+{/snippet}
+
 <!-- While Process inbox is open it stays mounted even once the last card
      is handled, so its summary and Close button still show. -->
 {#if everyItem.length === 0 && !triageQueue && $restoring}
@@ -220,6 +233,9 @@
 {:else if everyItem.length === 0 && !triageQueue && !$connected}
   <!-- First run (or signed out): nothing has been "caught up" yet, so explain
        where the inbox lives instead of celebrating an empty one. -->
+  {#if hasTags}
+    {@render tagFilterRow()}
+  {/if}
   <div class="inbox-zero first-run">
     <div class="zero-glow"></div>
     <h2 class="zero-heading">Your inbox, on your own storage</h2>
@@ -231,6 +247,10 @@
     <p class="zero-hint">Or start capturing now — it stays in this browser until you connect.</p>
   </div>
 {:else if everyItem.length === 0 && !triageQueue}
+  {#if hasTags}
+    <!-- Nothing left to sort, but the archived cards below carry tags. -->
+    {@render tagFilterRow()}
+  {/if}
   <div class="inbox-zero">
     <div class="zero-glow"></div>
     <div class="zero-icon">
@@ -247,9 +267,7 @@
   </div>
 {:else}
   {#if hasTags}
-    <div class="tag-filter-row">
-      <TagFilterBar items={everyItem} {filter} shown={inboxItems.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
-    </div>
+    {@render tagFilterRow()}
   {/if}
   {#if inboxItems.length > 0}
   <div class="status-bar">
@@ -345,7 +363,7 @@
       <div class="grid-wrap">
         <div class="grid archived-grid">
           {#each visibleArchived as item (item.id)}
-            <InboxCard {item} {onselect} />
+            <InboxCard {item} {onselect} activeTags={filter.tags} ontagpick={pickTag} />
           {/each}
         </div>
         {#if archivedVisibleCount < archived.length}

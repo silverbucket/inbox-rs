@@ -353,18 +353,19 @@
   }
 
   async function convertNoteToBookmark() {
-    const url = noteBookmarkUrl;
-    if (!url) return;
+    if (!noteBookmarkUrl) return;
     convertingBookmark = true;
     const held = item;
     try {
       await prepareAction();
-      // Only while the stored card is still the same link-only note.
-      const updated = await convert(held, (card) =>
-        card.type === 'note' && linkNoteUrl(card) === url
-          ? noteToBookmark(card, url)
-          : null,
-      );
+      // The link is read from the stored note when the write's turn comes:
+      // it is the one just typed (saved by `prepareAction`), not the one
+      // the card showed when the button was pressed. A card that is no
+      // longer a link-only note by then is left as it is.
+      const updated = await convert(held, (card) => {
+        const url = card.type === 'note' ? linkNoteUrl(card) : null;
+        return card.type === 'note' && url ? noteToBookmark(card, url) : null;
+      });
       if (!updated) return;
       clearCardDraft(held.id, localStorage);
       void enrichBookmark(updated).catch(() => {});
@@ -427,7 +428,17 @@
         const note = withEdits(card);
         return note.type === 'note' ? noteImageFor(note as NoteItem, picture) : null;
       }, built.fileData, built.thumbData);
-      if (!image) return;
+      if (!image) {
+        // The card stopped being a note while the picture was read, so the
+        // picture has nowhere to go. What was typed is still saved, onto
+        // the card as it is now: the editor for its new type would not
+        // pick these edits up again.
+        await convert(held, withEdits);
+        written = true;
+        clearCardDraft(held.id, localStorage);
+        showToast('This card is no longer a note, so the image was not added');
+        return;
+      }
       written = true;
       clearCardDraft(held.id, localStorage);
     } catch (error) {

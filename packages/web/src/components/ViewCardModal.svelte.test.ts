@@ -246,6 +246,50 @@ describe('ViewCardModal actions menu', () => {
     });
   });
 
+  it('fetches the link the note holds now, not the one it showed when pressed', async () => {
+    // The link was just retyped: the editor's save has reached the store
+    // but not yet the copy the modal was handed.
+    const before = 'https://example.com/old';
+    const now = 'https://example.com/new';
+    const note: InboxItem = {
+      id: 'retyped-link',
+      type: 'note',
+      title: before,
+      body: before,
+      createdAt: '2026-08-10T13:59:00.000Z',
+    };
+    render(note);
+    stored.set(note.id, { ...note, title: now, body: now });
+
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Fetch link preview'))
+      ?.click();
+    await vi.waitFor(() => {
+      expect(storeItem).toHaveBeenCalledWith(
+        expect.objectContaining({ id: note.id, type: 'bookmark', url: now }),
+      );
+    });
+  });
+
+  it('leaves a note that no longer holds only a link as it is', async () => {
+    const url = 'https://example.com/old';
+    const note: InboxItem = {
+      id: 'no-longer-a-link',
+      type: 'note',
+      title: url,
+      body: url,
+      createdAt: '2026-08-10T13:59:00.000Z',
+    };
+    render(note);
+    stored.set(note.id, { ...note, body: `${url} and some thoughts on it` });
+
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Fetch link preview'))
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(storeItem).not.toHaveBeenCalled();
+  });
+
   it('places primary image content before the shared More details widget', () => {
     render({
       id: 'image-1',

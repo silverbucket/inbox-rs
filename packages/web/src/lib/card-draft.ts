@@ -180,6 +180,27 @@ export function draftsEqual(a: CardDraft, b: CardDraft): boolean {
 }
 
 /**
+ * The baseline to measure the next save against, once `written` has been
+ * saved. Fields that save wrote (they differed from `measuredAgainst`, the
+ * baseline it used) now read as written. The others keep what `current`
+ * says the store was last seen to hold, which may be newer than the save's
+ * own snapshot.
+ */
+export function baselineAfterSave(
+  current: CardDraft,
+  written: CardDraft,
+  measuredAgainst: CardDraft,
+): CardDraft {
+  const next = { ...current };
+  for (const key of MERGEABLE_DRAFT_KEYS) {
+    if (draftField(written, key) !== draftField(measuredAgainst, key)) {
+      (next as Record<string, unknown>)[key] = draftField(written, key);
+    }
+  }
+  return next;
+}
+
+/**
  * Pull externally-updated fields into a local draft without clobbering
  * values the user has changed since the last persisted/synced snapshot.
  */
@@ -187,12 +208,24 @@ export function mergeExternalCardDraft(
   draft: CardDraft,
   synced: CardDraft,
   item: InboxItem,
+  /** A save under way: what it is writing, and the baseline it measured
+      against. The fields it writes are left alone until it lands. The store
+      is about to show them, and whatever it shows before that is older
+      than what the user typed (also when they have since typed a field
+      back to its old value). */
+  writing?: { written: CardDraft; against: CardDraft },
 ): CardDraft | null {
   const external = createCardDraft(item);
   const merged = { ...draft };
   let changed = false;
 
   for (const key of MERGEABLE_DRAFT_KEYS) {
+    if (
+      writing &&
+      draftField(writing.written, key) !== draftField(writing.against, key)
+    ) {
+      continue;
+    }
     if (draftField(draft, key) === draftField(synced, key)) {
       const next = draftField(external, key);
       if (draftField(draft, key) !== next) {
