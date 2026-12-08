@@ -119,6 +119,7 @@ import {
   soloCollectionFilter,
   soloGroupFilter,
   spliceIntoOrder,
+  storeArticleText,
   storeCollection,
   storeGroup,
   storeItem,
@@ -3936,5 +3937,45 @@ describe('syncedThisSession', () => {
     emitRsEvent('connected');
     emitRsEvent('disconnected');
     expect(get(syncedThisSession)).toBe(true);
+  });
+});
+
+describe('storeArticleText', () => {
+  const inbox = mockInbox as typeof mockInbox & {
+    getTextFile: ReturnType<typeof vi.fn>;
+    storeFile: ReturnType<typeof vi.fn>;
+  };
+  beforeEach(() => {
+    inbox.getTextFile = vi.fn();
+    inbox.storeFile = vi.fn().mockResolvedValue(undefined);
+  });
+
+  it('stores a new copy as UTF-8 markdown without reading anything first', async () => {
+    await storeArticleText('files/a.article.md', 'Café — 日本語');
+    expect(inbox.getTextFile).not.toHaveBeenCalled();
+    const [path, type, data] = inbox.storeFile.mock.calls[0];
+    expect(path).toBe('files/a.article.md');
+    expect(type).toBe('text/markdown; charset=utf-8');
+    expect(new TextDecoder().decode(data)).toBe('Café — 日本語');
+  });
+
+  it('reads the stored copy before replacing it, so the upload is not taken for a new file', async () => {
+    inbox.getTextFile.mockResolvedValue('the old text');
+    await storeArticleText('files/a.article.md', 'the new text', true);
+    // Not from this device's copy alone: fetched when it has none.
+    expect(inbox.getTextFile).toHaveBeenCalledWith('files/a.article.md', false);
+    expect(inbox.storeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces nothing when the stored copy cannot be read', async () => {
+    inbox.getTextFile.mockResolvedValue(undefined);
+    await expect(
+      storeArticleText('files/a.article.md', 'the new text', true),
+    ).rejects.toThrow('not replaced');
+    inbox.getTextFile.mockRejectedValue(new Error('request failed'));
+    await expect(
+      storeArticleText('files/a.article.md', 'the new text', true),
+    ).rejects.toThrow('not replaced');
+    expect(inbox.storeFile).not.toHaveBeenCalled();
   });
 });

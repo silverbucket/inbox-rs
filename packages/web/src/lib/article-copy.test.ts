@@ -27,6 +27,7 @@ const {
     settings: {} as Record<string, unknown>,
     restoring: false,
     synced: true,
+    updateFails: false,
     listeners: new Set<() => void>(),
     previews: true,
   },
@@ -55,6 +56,7 @@ vi.mock('./stores', () => {
     restoring: readable(() => state.restoring),
     syncedThisSession: readable(() => state.synced),
     updateItem: async (id: string, update: (c: unknown) => unknown) => {
+      if (state.updateFails) throw new Error('write refused');
       const next = update(state.items[id]);
       if (next) state.items = { ...state.items, [id]: next };
       return next;
@@ -131,6 +133,7 @@ afterEach(() => {
   state.settings = {};
   state.restoring = false;
   state.synced = true;
+  state.updateFails = false;
   state.previews = true;
   state.listeners.clear();
   articleNotes.set({});
@@ -153,7 +156,21 @@ describe('articleCopiesEnabled', () => {
 describe('keepBookmarkArticle', () => {
   it('stores the file, then points the bookmark at it', async () => {
     const item = bookmark();
-    await expect(keepBookmarkArticle(item)).resolves.toBe('saved');
+    // The pointer must not appear while the file is still being written:
+    // the card would offer an article that cannot be opened yet.
+    let written: () => void = () => {};
+    storeArticleText.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          written = resolve;
+        }),
+    );
+    const keeping = keepBookmarkArticle(item);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeArticleText).toHaveBeenCalledTimes(1);
+    expect(live(item).articlePath).toBeUndefined();
+    written();
+    await expect(keeping).resolves.toBe('saved');
 
     expect(fetchArticle).toHaveBeenCalledWith(
       item.url,
@@ -353,6 +370,63 @@ describe('keepBookmarkArticle', () => {
     expect(fetchArticle).toHaveBeenCalledTimes(1);
   });
 
+  it('does not bring back a copy removed on another device while the fetch was under way', async () => {
+    const item = bookmark();
+    // The sync delivers the bookmark marked as looked at, mid-fetch.
+    fetchArticle.mockImplementation(async () => {
+      state.items = {
+        ...state.items,
+        [item.id]: { ...item, articleChecked: NOW },
+      };
+      return article();
+    });
+    await expect(keepBookmarkArticle(item)).resolves.toBe('gone');
+    expect(storeArticleText).not.toHaveBeenCalled();
+    expect(live(item).articlePath).toBeUndefined();
+
+    // Asking from the card is a decision, and keeps the text all the same.
+    await expect(keepBookmarkArticle(live(item), true)).resolves.toBe('saved');
+  });
+
+  it('removes a new file again when the bookmark could not be written', async () => {
+    const item = bookmark();
+    state.updateFails = true;
+    await expect(keepBookmarkArticle(item, true)).rejects.toThrow(
+      'write refused',
+    );
+    expect(removeFile).toHaveBeenCalledWith(`files/${item.id}.article.md`);
+    expect(get(articleNotes)[item.id].state).toBe('storage');
+  });
+
+  it('waits for the first sync before a fetch nobody asked for, but not when asked', async () => {
+    state.synced = false;
+    const item = bookmark();
+    await expect(keepBookmarkArticle(item)).resolves.toBe('unavailable');
+    expect(canFetchArticles).not.toHaveBeenCalled();
+    expect(fetchArticle).not.toHaveBeenCalled();
+
+    await expect(keepBookmarkArticle(item, true)).resolves.toBe('saved');
+  });
+
+  it('sends nothing when an account connects while the request waited its turn', async () => {
+    let release: () => void = () => {};
+    fetchArticle.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(article());
+        }),
+    );
+    const first = keepBookmarkArticle(bookmark());
+    const second = keepBookmarkArticle(bookmark());
+    await vi.advanceTimersByTimeAsync(0);
+    // Connecting starts a session that has not synced yet.
+    state.synced = false;
+    release();
+    await first;
+    await expect(second).resolves.toBe('unavailable');
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a bookmark that already has a copy alone', async () => {
     const item = bookmark({ articlePath: 'files/x.article.md' });
     await expect(keepBookmarkArticle(item)).resolves.toBe('gone');
@@ -433,6 +507,17 @@ describe('storeBookmarkArticle with replace', () => {
     );
   });
 
+  it('keeps the file when a replacement could not be recorded: it is still the copy', async () => {
+    const fresh = bookmark();
+    const item = { ...fresh, articlePath: `files/${fresh.id}.article.md` };
+    state.items = { ...state.items, [item.id]: item };
+    state.updateFails = true;
+    await expect(
+      storeBookmarkArticle(item, article() as never, true),
+    ).rejects.toThrow('write refused');
+    expect(removeFile).not.toHaveBeenCalled();
+  });
+
   it('overwrites the copy and what is said about it', async () => {
     const item = bookmark({
       articlePath: 'files/old.article.md',
@@ -475,7 +560,23 @@ describe('removeBookmarkArticle', () => {
       createdAt: item.createdAt,
       articleChecked: NOW,
     });
-    expect(removeFile).toHaveBeenCalledWith('files/a.article.md');
+    expect(removeFile).toHaveBeenCalledWith('files/a.article.md', true);
+  });
+
+  it('puts the pointer back when the file could not be deleted, so it can be removed again', async () => {
+    const item = bookmark({
+      articlePath: 'files/a.article.md',
+      articleWords: 10,
+      articleSavedAt: '2026-01-01T00:00:00.000Z',
+      articlePartial: true,
+    });
+    removeFile.mockRejectedValueOnce(new Error('Deleting failed: HTTP 503'));
+    await expect(removeBookmarkArticle(item)).rejects.toThrow('503');
+    // Exactly as it was: the text is still on the server.
+    expect(live(item)).toEqual(item);
+
+    await expect(removeBookmarkArticle(live(item))).resolves.toBe(true);
+    expect(live(item).articlePath).toBeUndefined();
   });
 
   it('a save right after a removal waits until the old file is deleted', async () => {
@@ -508,7 +609,7 @@ describe('removeBookmarkArticle', () => {
     await removing;
     await expect(saving).resolves.toBe('saved');
     expect(order).toEqual(['delete', 'store']);
-    expect(removeFile).toHaveBeenCalledWith(item.articlePath);
+    expect(removeFile).toHaveBeenCalledWith(item.articlePath, true);
     expect(storeArticleText.mock.calls[0][0]).toBe(item.articlePath);
   });
 
@@ -556,6 +657,8 @@ describe('fillNewBookmark', () => {
     });
     await fillNewBookmark(item);
     expect(fetchArticle).not.toHaveBeenCalled();
+    // Not even asked what it offers: nothing is waiting any more.
+    expect(canFetchArticles).not.toHaveBeenCalled();
   });
 
   it('can skip the preview', async () => {
@@ -764,11 +867,24 @@ describe('saveAllBookmarkArticles', () => {
     ).toEqual([slow.id]);
   });
 
+  it('runs one pass at a time, however fast the button is pressed twice', async () => {
+    bookmark();
+    const [first, second] = await Promise.all([
+      saveAllBookmarkArticles(),
+      saveAllBookmarkArticles(),
+    ]);
+    expect(first).toEqual({ saved: 1, none: 0, failed: 0, total: 1 });
+    expect(second).toBeNull();
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+    expect(get(bulkArticleProgress)).toBeNull();
+  });
+
   it('does not start when articles cannot be fetched', async () => {
     canFetchArticles.mockResolvedValue(false);
     bookmark();
     await expect(saveAllBookmarkArticles()).resolves.toBeNull();
     expect(fetchArticle).not.toHaveBeenCalled();
+    expect(get(bulkArticleProgress)).toBeNull();
   });
 });
 
@@ -840,6 +956,27 @@ describe('reading and searching', () => {
 
     await removeBookmarkArticle(live(item));
     expect(get(articleSearchText)).not.toHaveProperty(item.id);
+  });
+
+  it('does not index text read while the copy was being replaced', async () => {
+    const item = bookmark({
+      articlePath: 'files/a.article.md',
+      articleSavedAt: '2026-12-01T00:00:00.000Z',
+    });
+    cachedArticleText.mockImplementationOnce(async () => {
+      // A replacement lands during the read.
+      state.items = {
+        ...state.items,
+        [item.id]: { ...item, articleSavedAt: '2026-12-08T00:00:00.000Z' },
+      };
+      return 'the old text';
+    });
+    await loadArticleSearchText();
+    expect(get(articleSearchText)).not.toHaveProperty(item.id);
+
+    cachedArticleText.mockResolvedValue('the new text');
+    await loadArticleSearchText();
+    expect(get(articleSearchText)[item.id]).toBe('the new text');
   });
 
   it('makes a copy searchable as soon as it is stored', async () => {

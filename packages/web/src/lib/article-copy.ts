@@ -17,6 +17,7 @@ import {
   type ArticleCopyFields,
   type ArticleFetchCode,
   ArticleFetchError,
+  articleCopyOf,
   articleFilePath,
   type BookmarkItem,
   type InboxItem,
@@ -186,12 +187,22 @@ function sameLink(item: BookmarkItem) {
  * A request waits its turn behind others, and a lot can change meanwhile:
  * the switches, the service, the bookmark itself. All of it is looked at
  * again when the turn comes, right before the address is sent.
+ *
+ * `unasked` is a fetch nobody pressed a button for. It also waits for
+ * this session's first sync: the opt-out may have been set on another
+ * device, and an account can be connected while a request waits.
  */
 export async function fetchBookmarkArticle(
   item: BookmarkItem,
   wanted: (live: InboxItem | undefined) => boolean = sameLink(item),
+  unasked = false,
 ): Promise<FetchedArticle | null> {
-  if (!articleCopiesEnabled() || !navigator.onLine) return null;
+  const allowed = () =>
+    articleCopiesEnabled() &&
+    navigator.onLine &&
+    (!unasked || get(syncedThisSession));
+  // Before the service is asked anything, even what it offers.
+  if (!allowed() || !wanted(get(items)[item.id])) return null;
   const endpoint = resolveSockethubEndpoint();
   if (!(await canFetchArticles(endpoint))) return null;
   const address = addressToFetch(item.url);
@@ -201,8 +212,7 @@ export async function fetchBookmarkArticle(
   articleFetches.update((ids) => new Set(ids).add(item.id));
   try {
     return await inFetchQueue(async () =>
-      articleCopiesEnabled() &&
-      navigator.onLine &&
+      allowed() &&
       resolveSockethubEndpoint() === endpoint &&
       wanted(get(items)[item.id])
         ? fetchArticle(address, endpoint)
@@ -236,25 +246,31 @@ function copyFields(article: FetchedArticle, path: string): ArticleCopyFields {
  * Store `article` as the bookmark's copy: the file first, then the pointer
  * to it. With `replace`, a copy the bookmark already has is overwritten;
  * without, it is left alone. False when the bookmark changed address, went
- * away or (without `replace`) got a copy meanwhile.
+ * away or (without `replace`) got a copy meanwhile. With `unasked` (a
+ * fetch nobody pressed a button for) a bookmark that was meanwhile marked
+ * as looked at is left alone too: its copy may just have been removed on
+ * another device.
  */
 export async function storeBookmarkArticle(
   item: BookmarkItem,
   article: FetchedArticle,
   replace = false,
+  unasked = false,
 ): Promise<boolean> {
   const path = articleFilePath(item.id);
   const wanted = (current: InboxItem | undefined): current is BookmarkItem =>
     current?.type === 'bookmark' &&
     current.url === item.url &&
-    (replace || !current.articlePath);
+    (replace || !current.articlePath) &&
+    !(unasked && current.articleChecked);
   // A copy being removed is deleted on the server after its pointer is
   // gone. Storing under the same path must wait for that, or the delete
   // could land on the new file.
   await removals.get(item.id);
   const before = get(items)[item.id];
   if (!wanted(before)) return false;
-  await storeArticleText(path, article.markdown, before.articlePath === path);
+  const replacing = before.articlePath === path;
+  await storeArticleText(path, article.markdown, replacing);
   const updated = await updateItem(item.id, (current) => {
     if (!wanted(current)) return null;
     const { articleChecked: _checked, ...rest } = withoutArticleCopy(current);
@@ -265,6 +281,11 @@ export async function storeBookmarkArticle(
       ...(article.title && lacksTitle(current) ? { title: article.title } : {}),
       ...copyFields(article, path),
     };
+  }).catch(async (e) => {
+    // A file just created has no bookmark pointing at it, and nothing on
+    // the card would ever remove it. A replaced one is still the copy.
+    if (!replacing) await removeFile(path);
+    throw e;
   });
   if (!updated) {
     // The file must not outlive a bookmark that does not point at it.
@@ -328,7 +349,7 @@ async function keepArticle(
     same(live) && !live.articlePath && (asked || !live.articleChecked);
   if (!article) {
     try {
-      article = await fetchBookmarkArticle(item, wanted);
+      article = await fetchBookmarkArticle(item, wanted, !asked);
     } catch (e) {
       const failure = failureOf(e);
       note(item, failure);
@@ -346,7 +367,7 @@ async function keepArticle(
   unsure.delete(item.id);
   let stored: boolean;
   try {
-    stored = await storeBookmarkArticle(item, article);
+    stored = await storeBookmarkArticle(item, article, false, !asked);
   } catch (e) {
     note(item, 'storage');
     throw e;
@@ -406,20 +427,36 @@ export async function removeBookmarkArticle(
   item: BookmarkItem,
 ): Promise<boolean> {
   let path: string | undefined;
+  let copy: ArticleCopyFields = {};
   const updated = await updateItem(item.id, (current) => {
     if (current?.type !== 'bookmark' || !current.articlePath) return null;
     path = current.articlePath;
+    copy = articleCopyOf(current);
     return {
       ...withoutArticleCopy(current),
       articleChecked: new Date().toISOString(),
     };
   });
   if (!updated || !path) return false;
-  const deleting = removeFile(path).finally(() => {
-    if (removals.get(item.id) === deleting) removals.delete(item.id);
-  });
-  removals.set(item.id, deleting);
-  await deleting;
+  const deleting = removeFile(path, true);
+  const settled = deleting
+    .catch(() => {})
+    .finally(() => {
+      if (removals.get(item.id) === settled) removals.delete(item.id);
+    });
+  removals.set(item.id, settled);
+  try {
+    await deleting;
+  } catch (e) {
+    // The text is still on the server. The pointer goes back, so the card
+    // still shows the copy and it can be removed again.
+    await updateItem(item.id, (current) => {
+      if (current?.type !== 'bookmark' || current.articlePath) return null;
+      const { articleChecked: _checked, ...rest } = current;
+      return { ...rest, ...copy };
+    });
+    throw e;
+  }
   forgetSearchText(item.id);
   return true;
 }
@@ -467,7 +504,7 @@ function isRecent(item: BookmarkItem, now: number): boolean {
   );
 }
 
-async function catchUp(): Promise<void> {
+async function catchUp(stopped: () => boolean): Promise<void> {
   // Not before this session has synced: the opt-out may have been set on
   // another device, and this one would act on what it last knew.
   if (get(restoring) || !get(syncedThisSession)) return;
@@ -484,7 +521,7 @@ async function catchUp(): Promise<void> {
     // The snapshot may be stale by now; act on the live bookmark.
     const live = get(items)[item.id];
     if (!live || !lacksArticleCheck(live) || attempted.has(live.id)) continue;
-    if (!articleCopiesEnabled() || !navigator.onLine) return;
+    if (stopped() || !articleCopiesEnabled() || !navigator.onLine) return;
     await keepBookmarkArticle(live).catch((e) => {
       console.warn('Keeping the article failed:', live.url, e);
     });
@@ -502,6 +539,7 @@ export function startArticleCatchUp(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let again = false;
+  let stopped = false;
   const run = async () => {
     if (running) {
       again = true;
@@ -509,7 +547,7 @@ export function startArticleCatchUp(): () => void {
     }
     running = true;
     try {
-      await catchUp();
+      await catchUp(() => stopped);
     } finally {
       running = false;
       if (again) {
@@ -520,6 +558,7 @@ export function startArticleCatchUp(): () => void {
   };
   const schedule = () => {
     clearTimeout(timer);
+    if (stopped) return;
     timer = setTimeout(() => void run(), CATCH_UP_SETTLE_MS);
   };
   const stops = [
@@ -530,6 +569,7 @@ export function startArticleCatchUp(): () => void {
   ];
   window.addEventListener('online', schedule);
   return () => {
+    stopped = true;
     clearTimeout(timer);
     for (const stop of stops) stop();
     window.removeEventListener('online', schedule);
@@ -554,7 +594,7 @@ export function articleCandidates(
 /** What a "Save article text" pass did, by outcome. */
 export interface ArticleCopySummary {
   saved: number;
-  /** The page has no article, or will not hand it over. */
+  /** The page has no article to keep, or will not hand it over. */
   none: number;
   /** Failed in a way that may pass; still a candidate next time. */
   failed: number;
@@ -569,16 +609,20 @@ export interface ArticleCopySummary {
  * candidate.
  */
 export async function saveAllBookmarkArticles(): Promise<ArticleCopySummary | null> {
-  if (get(bulkArticleProgress) || !(await canKeepArticles())) return null;
-  const candidates = articleCandidates(get(items));
+  if (get(bulkArticleProgress)) return null;
+  // Claimed before the first wait, so a second press cannot start another.
+  bulkArticleProgress.set({ done: 0, total: 0 });
   const summary: ArticleCopySummary = {
     saved: 0,
     none: 0,
     failed: 0,
-    total: candidates.length,
+    total: 0,
   };
-  bulkArticleProgress.set({ done: 0, total: candidates.length });
   try {
+    if (!(await canKeepArticles())) return null;
+    const candidates = articleCandidates(get(items));
+    summary.total = candidates.length;
+    bulkArticleProgress.set({ done: 0, total: candidates.length });
     for (const item of candidates) {
       try {
         const live = get(items)[item.id];
@@ -588,7 +632,8 @@ export async function saveAllBookmarkArticles(): Promise<ArticleCopySummary | nu
             : 'gone';
         if (result === 'saved') summary.saved++;
         else if (result === 'unavailable') summary.failed++;
-        else summary.none++;
+        else if (result === 'unsure') summary.none++;
+        // 'gone': deleted, or given a copy, during the pass. Not counted.
       } catch (e) {
         console.warn('Keeping the article failed:', item.url, e);
         if (SETTLED.has(failureOf(e))) summary.none++;
@@ -661,8 +706,16 @@ async function readSearchText(): Promise<void> {
         (await cachedArticleText(path)) ??
         (await cachedArticleText(path, true));
       // Unreadable for now (offline, not on this device): asked again the
-      // next time search is opened.
-      if (text !== null) rememberSearchText(item, text);
+      // next time search is opened. So is a copy replaced during the read:
+      // what was read may be the text it had before.
+      const live = get(items)[item.id];
+      if (
+        text !== null &&
+        live?.type === 'bookmark' &&
+        copyKey(live) === copyKey(item)
+      ) {
+        rememberSearchText(item, text);
+      }
     }
   };
   await Promise.all(Array.from({ length: SEARCH_READS_AT_ONCE }, worker));

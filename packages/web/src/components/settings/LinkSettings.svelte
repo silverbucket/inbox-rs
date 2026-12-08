@@ -64,7 +64,7 @@
      .then((r) => {
        if (!r) return;
        const rest = [
-         r.none && `${r.none} had no article`,
+         r.none && `${r.none} with no article to keep`,
          r.failed && `${r.failed} could not be fetched`,
        ].filter(Boolean);
        showToast(`Saved the text of ${r.saved} of ${plural(r.total, 'link', 'links')}${rest.length ? ` — ${rest.join(', ')}` : ''}`);

@@ -1254,7 +1254,14 @@ export async function storeArticleText(
   text: string,
   replacing = false,
 ): Promise<void> {
-  if (replacing) await cachedArticleText(path, true);
+  if (replacing && (await cachedArticleText(path, true)) === null) {
+    // Storage could not be reached, or holds no such file: written now,
+    // the new text could be the write that gets dropped while the
+    // bookmark already describes it.
+    throw new Error(
+      'The stored copy could not be read, so it was not replaced',
+    );
+  }
   await requireInbox().storeFile(
     path,
     ARTICLE_MIME_TYPE,
@@ -1644,12 +1651,18 @@ function releaseBlobPath(path: string) {
  * Best-effort: a storage failure is logged, not thrown, so it never fails the
  * surrounding save.
  */
-export async function removeFile(path: string) {
+/**
+ * Delete a stored file. A failure is logged and otherwise passes quietly,
+ * unless `report` is set: then it is thrown, for a caller that can put
+ * things back.
+ */
+export async function removeFile(path: string, report = false) {
   if (!path) return;
   try {
     await requireInbox().removeFile(path);
   } catch (e) {
     console.error('[inbox] removeFile failed:', path, e);
+    if (report) throw e;
   }
   releaseBlobPath(path);
 }

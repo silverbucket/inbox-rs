@@ -57,8 +57,9 @@ organize them at https://inbox.5apps.com using the same storage account.
 - **Images:** on a direct image URL, the popup offers **Save Image**. You can also
   right-click an image and choose **Save image to Inbox**.
 - **Links:** right-click a link and choose **Save link to Inbox**. The
-  extension stores the link only; the web app fetches its article text the
-  next time it is open.
+  extension stores the link only. The web app fetches its article text the
+  next time it is open, when **Keep the text of saved articles** and link
+  previews are both on and the link preview service can fetch articles.
 - **Selected text:** select text, right-click it, and choose **Save to Inbox**.
 
 Connect your storage before using the context-menu actions. The popup shows
