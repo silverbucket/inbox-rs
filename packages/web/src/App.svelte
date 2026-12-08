@@ -756,17 +756,23 @@
   const shellRoute = $derived<Route>(route.page === 'item' ? { page: bodyPage } : route);
 
   // Listens in the capture phase: the card modal stops clicks inside it from
-  // bubbling, and most item links are clicked inside a card.
-  function handleItemLinkClick(e: MouseEvent) {
+  // bubbling, and most app links are clicked inside a card or its reader.
+  function handleAppLinkClick(e: MouseEvent) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const link = (e.target as Element | null)?.closest?.('a[href^="#/item/"]');
-    const itemId = itemIdFromHref(link?.getAttribute('href'));
-    if (!itemId) return;
+    const link = (e.target as Element | null)?.closest?.('a[href^="#/"]');
+    const hash = link?.getAttribute('href');
+    if (!hash) return;
+    const itemId = itemIdFromHref(hash);
+    if (!itemId && (!window.history.state?.reader || hash === window.location.hash)) return;
     e.preventDefault();
     // Following a link would discard a half-written new entry (navigation
     // closes that form), so links there are inert until it is saved.
     if (activeModal) return;
-    if ($items[itemId]) navToItem(itemId);
+    if (!itemId) {
+      // Keep the destination reachable on Forward when a reader link leaves the card.
+      window.history.replaceState(null, '', hash);
+      syncRoute();
+    } else if ($items[itemId]) navToItem(itemId);
     else showToast('That item no longer exists.');
   }
 
@@ -962,7 +968,7 @@
     {/if}
 {/snippet}
 
-<svelte:window onkeydown={handleGlobalKeydown} onclickcapture={handleItemLinkClick} />
+<svelte:window onkeydown={handleGlobalKeydown} onclickcapture={handleAppLinkClick} />
 
 {#if $layout === 'sidebar'}
   <SidebarShell bind:this={sidebarShell} route={shellRoute} {navTo} {navToCollection} onsearch={navToSearch} {viewTodoCount} {totalTodoCount} onaddgroup={openGroupForm} onopensettings={openSettings} onopenhelp={() => shortcutHelpOpen = true} bind:userMenu>

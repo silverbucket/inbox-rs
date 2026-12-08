@@ -200,6 +200,27 @@ test_(
 );
 
 test_(
+  'Forward reaches an app page linked from the reader',
+  async ({ songPage: page, freshRsUser, freshRsToken }) => {
+    await putInboxItem(freshRsUser, freshRsToken, {
+      item: { ...SONG, body: `[Todos](#/todos)\n\n${LYRICS}` },
+    });
+    const reader = await openReader(page);
+    await reader.getByRole('link', { name: 'Todos' }).tap();
+    await expect(page).toHaveURL(/#\/todos/);
+    await expect(reader).toHaveCount(0);
+
+    await page.goBack();
+    await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue(
+      TITLE,
+    );
+    await page.goForward();
+    await expect(page).toHaveURL(/#\/todos/);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  },
+);
+
+test_(
   'Back still closes the card after going Forward to a closed reader',
   async ({ songPage: page }) => {
     const reader = await openReader(page);

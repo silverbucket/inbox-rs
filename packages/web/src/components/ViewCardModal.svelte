@@ -110,7 +110,7 @@
   function openArticle(text: CardText, trigger: HTMLElement | null) {
     // The article arrives after a load: if the card's own text was opened
     // meanwhile, it must not appear when that reading view closes.
-    if (showReader) return;
+    if (closing || showReader) return;
     closeActions();
     // The button that asked, not whatever has focus now: the person may
     // have tabbed on while the article loaded.
@@ -763,6 +763,7 @@
             class="icon-btn read-trigger"
             title="Read full screen"
             aria-label="Read full screen"
+            disabled={closing}
             onclick={() => { closeActions(); showReader = true; }}
           >
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
