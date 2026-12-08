@@ -101,6 +101,75 @@ test.describe('search', () => {
     await context.close();
   });
 
+  test('folds completed and archived matches below the live ones', async ({
+    browser,
+    freshRsUser,
+    freshRsToken,
+    webOrigin,
+  }) => {
+    const closed: InboxItem[] = [
+      {
+        id: 'search-todo-done',
+        type: 'todo',
+        title: 'Buy sourdough flour',
+        completed: true,
+        completedAt: '2026-08-05T10:00:00.000Z',
+        createdAt: '2026-08-04T10:00:00.000Z',
+      },
+      {
+        id: 'search-note-archived',
+        type: 'note',
+        title: 'Old sourdough recipe',
+        body: 'superseded',
+        archived: true,
+        archivedAt: '2026-08-05T10:00:00.000Z',
+        createdAt: '2026-08-04T11:00:00.000Z',
+      },
+    ];
+    for (const item of [...SEEDED, ...closed]) {
+      await putInboxItem(freshRsUser, freshRsToken, { item });
+    }
+    const context = await browser.newContext();
+    await seedRsSession(context, freshRsUser, freshRsToken, {
+      clientOrigin: webOrigin,
+    });
+    const page = await context.newPage();
+    await page.goto(`${webOrigin}/#/search?q=sourdough`);
+    await page.waitForLoadState('networkidle');
+
+    const todos = page.getByRole('region', { name: 'Matching todos' });
+    const cards = page.getByRole('region', { name: 'Matching cards' });
+    const closedRegion = page.getByRole('region', {
+      name: 'Completed or archived matches',
+    });
+    const fold = closedRegion.getByRole('button', {
+      name: '2 completed or archived',
+    });
+
+    // All four match, but only the two live ones are listed.
+    await expect(fold).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('status')).toContainText('4 results');
+    await expect(todos.getByText('Bake sourdough on Saturday')).toBeVisible();
+    await expect(cards.getByText('Sourdough starter log')).toBeVisible();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByText('Buy sourdough flour')).toHaveCount(0);
+    await expect(page.getByText('Old sourdough recipe')).toHaveCount(0);
+
+    // The fold sits under both live sections.
+    const foldTop = (await fold.boundingBox())?.y ?? 0;
+    const cardsBox = await cards.boundingBox();
+    expect(foldTop).toBeGreaterThanOrEqual(
+      (cardsBox?.y ?? 0) + (cardsBox?.height ?? 0),
+    );
+
+    await fold.click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(closedRegion.getByText('Buy sourdough flour')).toBeVisible();
+    await expect(closedRegion.getByText('Old sourdough recipe')).toBeVisible();
+
+    await context.close();
+  });
+
   test('deep link runs the search on load and reload', async ({
     browser,
     freshRsUser,

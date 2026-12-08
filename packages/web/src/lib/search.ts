@@ -197,3 +197,11 @@ export function searchItemsWithTerms(
 export function isTodoLike(item: InboxItem): boolean {
   return !!item.isTodo || item.type === 'todo';
 }
+
+/**
+ * True for matches that are over and done with — a completed todo, or
+ * anything archived. The search page folds these away below the live ones.
+ */
+export function isClosed(item: InboxItem): boolean {
+  return !!item.archived || (isTodoLike(item) && !!item.completed);
+}
