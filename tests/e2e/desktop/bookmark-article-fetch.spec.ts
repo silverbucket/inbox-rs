@@ -692,3 +692,49 @@ test('an app with no link waiting for its article contacts no link preview servi
   await page.waitForTimeout(7000);
   expect(calls).toEqual([]);
 });
+
+test('a copy whose stored file cannot be read is not replaced, and the card says so', async ({
+  context,
+  freshRsUser,
+  freshRsToken,
+  webOrigin,
+}) => {
+  const session = { context, freshRsUser, freshRsToken, webOrigin };
+  const id = 'lost-file';
+  const url = `https://example.com/${id}`;
+  // The bookmark describes a copy, but storage has no such file. Writing
+  // the new text over it unread is the write the sync layer would drop.
+  await seedBookmark(session, id, {
+    articlePath: `files/${id}.article.md`,
+    articleWords: 1830,
+    articleSavedAt: '2026-12-01T10:00:00.000Z',
+  });
+  const page = await openApp(session);
+  await routeSockethub(page, { [url]: ferry({ wordCount: 900 }) });
+  await page.goto(webOrigin);
+
+  const dialog = await openCard(page, `Saved link ${id}`);
+  const saved = dialog.getByRole('group', { name: 'Saved article' });
+  await saved.getByRole('button', { name: 'Fetch again' }).click();
+  await expect(saved).toContainText('The page now has 900 words.');
+  await saved.getByRole('button', { name: 'Replace', exact: true }).click();
+
+  // The reason is shown, not the offer again, and what the bookmark says
+  // about its copy is unchanged.
+  await expect(saved).toContainText(
+    'The text couldn’t be saved to your storage.',
+  );
+  await expect(saved).not.toContainText('The page now has');
+  await expect(saved).toContainText('Article text saved · 1,830 words');
+  await expect(
+    saved.getByRole('button', { name: 'Fetch again' }),
+  ).toBeVisible();
+  expect(await storedItem(session, id)).toMatchObject({
+    articleWords: 1830,
+    articleSavedAt: '2026-12-01T10:00:00.000Z',
+  });
+  expect(
+    (await serverFile(freshRsUser, freshRsToken, `files/${id}.article.md`))
+      .status,
+  ).toBe(404);
+});

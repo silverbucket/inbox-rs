@@ -340,6 +340,9 @@
       articleAction = '';
     } catch (e) {
       console.warn('Replacing the article text failed:', item.url, e);
+      // The offer goes: left up, it would hide the reason below, and the
+      // saved text is unchanged. "Fetch again" brings it back.
+      articleOffer = null;
       articleAction = 'failed';
       articleActionError = articleFailureText('storage');
     }
