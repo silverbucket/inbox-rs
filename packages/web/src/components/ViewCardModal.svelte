@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { InboxItem } from '@inbox-rs/rs-module';
   import { tick } from 'svelte';
-  import { noteToImage } from '../lib/build-item';
+  import type { ImageItem, NoteItem } from '@inbox-rs/rs-module';
+  import { noteImageFor, noteToImage } from '../lib/build-item';
   import { clearCardDraft } from '../lib/card-draft';
   import { fillNewBookmark } from '../lib/article-copy';
   import { linkNoteUrl, noteToBookmark } from '../lib/enrich';
@@ -10,7 +11,7 @@
     deleteItem,
     groups,
     moveItemToCollection,
-    storeItem,
+    updateItem,
   } from '../lib/stores';
   import { recordCollectionUse } from '../lib/collection-suggest';
   import { showToast } from '../lib/toast';
@@ -35,6 +36,7 @@
   import CardInlineEditor, {
     type CardText,
     type SaveStatus,
+    type TakenEdits,
   } from './CardInlineEditor.svelte';
   import NoteReader from './NoteReader.svelte';
   import TagEditor from './tags/TagEditor.svelte';
@@ -76,7 +78,7 @@
   let flushEdits = $state<() => Promise<void>>(async () => {});
   let retrySave = $state<() => void>(() => {});
   let discardEdits = $state<() => void>(() => {});
-  let takeEdits = $state<() => Promise<InboxItem>>(async () => item);
+  let takeEdits = $state<() => Promise<TakenEdits>>(async () => (card) => card);
   let closing = $state(false);
 
   // Reading view: the card's text alone, filling the screen. It reads the
@@ -235,24 +237,56 @@
     if (updated.startsAt) updated.scheduleKind = newKind;
   }
 
+  /**
+   * The card as an open todo, in `collectionId` or unfiled. Made from the
+   * stored card at the moment of the write (see `convert`), so a change
+   * still being written when the button was pressed is kept.
+   */
+  function asOpenTodo(card: InboxItem, collectionId: string | undefined): InboxItem {
+    const { completedAt: _, ...rest } = card;
+    // Cast to Record<string,unknown> for the structural mutation, then back
+    // to InboxItem when we're done.
+    const updated: Record<string, unknown> = {
+      ...rest,
+      isTodo: true,
+      completed: false,
+    };
+    if (collectionId) updated.collectionId = collectionId;
+    else delete updated.collectionId;
+    detachCalendarOnConversion(updated, 'task');
+    return updated as unknown as InboxItem;
+  }
+
+  /**
+   * Rewrite the card inside its write queue. `change` gets the stored card,
+   * not the copy this modal was handed: a tag, pin or schedule written a
+   * moment ago may not have reached that copy yet, and storing it whole
+   * would undo the change (#424). `held` stands in for a card the store no
+   * longer has.
+   */
+  function convert<T extends InboxItem>(
+    held: InboxItem,
+    change: (card: InboxItem) => T | null,
+    fileData?: ArrayBuffer,
+    thumbData?: ArrayBuffer,
+  ): Promise<T | null> {
+    return updateItem(
+      held.id,
+      (stored) => change(stored ?? held),
+      fileData,
+      thumbData,
+    );
+  }
+
   /** Promote the current item to an unfiled todo. */
   async function convertToUnfiledTodo() {
     convertingTodo = true;
+    const held = item;
     try {
       await prepareAction();
-      const { completedAt: _, ...rest } = item;
-      await moveItemToCollection(item.id, undefined);
-      // Strip collectionId so the converted todo lands in Unfiled. Cast to
-      // Record<string,unknown> for the structural mutation, then back to
-      // InboxItem when we're done.
-      const updated: Record<string, unknown> = {
-        ...rest,
-        isTodo: true,
-        completed: false,
-      };
-      delete updated.collectionId;
-      detachCalendarOnConversion(updated, 'task');
-      await storeItem(updated as unknown as InboxItem);
+      await moveItemToCollection(held.id, undefined);
+      // Unfiled: no collectionId, so the converted todo lands in Unfiled.
+      await convert(held, (card) => asOpenTodo(card, undefined));
       showPicker = false;
       onclose();
     } catch (error) {
@@ -266,31 +300,20 @@
   /** Promote the current item to a todo and file it into the chosen collection. */
   async function convertToTodoInCollection(collectionId: string) {
     convertingTodo = true;
+    const held = item;
     try {
       await prepareAction();
-      // Snapshot the rest of the item BEFORE we do any writes — once we move
-      // the item, the store reflects the new collectionId and the prop might
-      // be re-read as a different object, so working off a local copy keeps
-      // the todo flip deterministic.
-      const { completedAt: _, ...rest } = item;
       // Route the collection change through moveItemToCollection FIRST. The
       // helper reads the item's current collectionId from the store to know
-      // which source collection's itemIds to scrub. If we store the new
-      // collectionId via storeItem first, moveItemToCollection would see the
+      // which source collection's itemIds to scrub. If we stored the new
+      // collectionId ourselves first, moveItemToCollection would see the
       // target collection as the source and never remove the item from the
       // original collection's itemIds — leaving stale membership behind that
       // later collection operations can trip over.
-      await moveItemToCollection(item.id, collectionId);
-      // Now flip the todo flags. storeItem only touches the item doc — the
+      await moveItemToCollection(held.id, collectionId);
+      // Now flip the todo flags. This only touches the item doc — the
       // itemIds arrays are already reconciled by the move above.
-      const updated: Record<string, unknown> = {
-        ...rest,
-        isTodo: true,
-        completed: false,
-        collectionId,
-      };
-      detachCalendarOnConversion(updated, 'task');
-      await storeItem(updated as unknown as InboxItem);
+      await convert(held, (card) => asOpenTodo(card, collectionId));
       recordCollectionUse(collectionId);
       showPicker = false;
       onclose();
@@ -304,22 +327,25 @@
 
   async function convertToReference() {
     convertingRef = true;
+    const held = item;
     try {
       await prepareAction();
-      // Cast to Record<string,unknown> for the structural rewrite below —
-      // we're deleting and re-typing fields, which the discriminated InboxItem
-      // union actively prevents at the type level.
-      const updated: Record<string, unknown> = { ...item };
-      delete updated.isTodo;
-      delete updated.completed;
-      delete updated.completedAt;
-      // type: 'todo' items require `completed` in the schema — convert to note
-      if (updated.type === 'todo') {
-        updated.type = 'note';
-        if (!updated.body) updated.body = '';
-      }
-      detachCalendarOnConversion(updated, 'event');
-      await storeItem(updated as unknown as InboxItem);
+      await convert(held, (card) => {
+        // Cast to Record<string,unknown> for the structural rewrite below —
+        // we're deleting and re-typing fields, which the discriminated
+        // InboxItem union actively prevents at the type level.
+        const updated: Record<string, unknown> = { ...card };
+        delete updated.isTodo;
+        delete updated.completed;
+        delete updated.completedAt;
+        // type: 'todo' items require `completed` in the schema — convert to note
+        if (updated.type === 'todo') {
+          updated.type = 'note';
+          if (!updated.body) updated.body = '';
+        }
+        detachCalendarOnConversion(updated, 'event');
+        return updated as unknown as InboxItem;
+      });
       onclose();
     } finally {
       convertingRef = false;
@@ -329,12 +355,20 @@
   async function convertNoteToBookmark() {
     if (!noteBookmarkUrl) return;
     convertingBookmark = true;
+    const held = item;
     try {
       await prepareAction();
-      if (item.type !== 'note') return;
-      const updated = noteToBookmark(item, noteBookmarkUrl);
-      clearCardDraft(item.id, localStorage);
-      await storeItem(updated);
+      // The link is read from the stored note when the write's turn comes:
+      // it is the one just typed (saved by `prepareAction`), not the one
+      // the card showed when the button was pressed. A card that is no
+      // longer a link-only note by then is left as it is.
+      const updated = await convert(held, (card) => {
+        const url = card.type === 'note' ? linkNoteUrl(card) : null;
+        return card.type === 'note' && url ? noteToBookmark(card, url) : null;
+      });
+      if (!updated) return;
+      clearCardDraft(held.id, localStorage);
+      // Its preview, then its article: it is a new bookmark.
       void fillNewBookmark(updated);
     } catch (error) {
       console.error('Failed to convert note to bookmark', error);
@@ -379,14 +413,35 @@
     // One write: the note's unsaved edits ride along on the image instead of
     // being autosaved first (a second quick write to the path can be lost).
     let written = false;
+    const held = item;
     try {
-      const current = await takeEdits();
+      const withEdits = await takeEdits();
+      const current = withEdits(held);
       if (current.type !== 'note') return;
+      // Reading the picture takes a while. What it makes is put onto the
+      // stored note when the write's turn comes, with the edits on top, so
+      // a tag or pin still being written when the picture was dropped (or
+      // synced in while it was read) is kept (#424).
       const built = await noteToImage(current, file);
       if (!built) return;
-      await storeItem(built.item, built.fileData, built.thumbData);
+      const picture = built.item as ImageItem;
+      const image = await convert(held, (card) => {
+        const note = withEdits(card);
+        return note.type === 'note' ? noteImageFor(note as NoteItem, picture) : null;
+      }, built.fileData, built.thumbData);
+      if (!image) {
+        // The card stopped being a note while the picture was read, so the
+        // picture has nowhere to go. What was typed is still saved, onto
+        // the card as it is now: the editor for its new type would not
+        // pick these edits up again.
+        await convert(held, withEdits);
+        written = true;
+        clearCardDraft(held.id, localStorage);
+        showToast('This card is no longer a note, so the image was not added');
+        return;
+      }
       written = true;
-      clearCardDraft(current.id, localStorage);
+      clearCardDraft(held.id, localStorage);
     } catch (error) {
       console.error('Failed to add image to note', error);
       showToast('Could not add the image to this note');
@@ -944,8 +999,9 @@
       {/if}
     </div>
 
-    <!-- Locked like the editor while a dropped image is attached: that
-         write stores the card as it was when the image was dropped. -->
+    <!-- Locked like the editor while a dropped image is attached: a tag
+         edit saves the typed text first, and that write is holding the text
+         to store it itself. -->
     <div inert={attachingImage}>
       <TagEditor
         tags={itemTags(item)}

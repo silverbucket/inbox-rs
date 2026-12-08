@@ -9,6 +9,7 @@
  * `finally` and surface a real message instead of hanging.
  */
 import type { DirectRS, EmailItem } from '@inbox-rs/rs-module';
+import { parseTagList } from '@inbox-rs/rs-module';
 
 /** Tagged outcome for a save attempt. Errors never throw — they become `{ ok: false }`. */
 export type SaveResult = { ok: true } | { ok: false; error: string };
@@ -20,6 +21,8 @@ export interface SaveEmailOrchestratorParams {
   bodyText: string;
   notes: string;
   messageUrl: string;
+  /** The Tags field as typed: names separated by spaces or commas. */
+  tags?: string;
   /** Override for tests; defaults to `crypto.randomUUID()`. */
   generateId?: () => string;
   /** Override for tests; defaults to `new Date().toISOString()`. */
@@ -35,6 +38,7 @@ export async function runSaveEmail(
 ): Promise<SaveResult> {
   const id = params.generateId?.() ?? crypto.randomUUID();
   const createdAt = params.now?.() ?? new Date().toISOString();
+  const tags = parseTagList(params.tags ?? '');
 
   const item: EmailItem = {
     id,
@@ -45,6 +49,7 @@ export async function runSaveEmail(
     notes: params.notes.trim() || undefined,
     messageUrl: params.messageUrl || undefined,
     createdAt,
+    ...(tags.length ? { tags } : {}),
   };
 
   try {

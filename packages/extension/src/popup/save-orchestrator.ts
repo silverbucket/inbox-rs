@@ -20,6 +20,7 @@ import {
   type LinkEvent,
   type NoteItem,
   noteTitleFromBody,
+  parseTagList,
 } from '@inbox-rs/rs-module';
 import type { DirectRS } from '../lib/rs';
 import type { ExtractedArticle } from './article';
@@ -49,6 +50,8 @@ export interface SavePageOrchestratorParams {
   siteName: string;
   isDirectImage: boolean;
   event?: LinkEvent;
+  /** The Tags field as typed: names separated by spaces or commas. */
+  tags?: string;
   /** Reads the article out of the open page; see `SavePageParams`. */
   readArticle?: () => Promise<ExtractedArticle | null>;
   /** Override for tests; defaults to `crypto.randomUUID()`. */
@@ -67,6 +70,7 @@ export async function runSavePage(
 ): Promise<SaveResult> {
   const id = params.generateId?.() ?? crypto.randomUUID();
   const createdAt = params.now?.() ?? new Date().toISOString();
+  const tags = parseTagList(params.tags ?? '');
 
   if (params.isDirectImage) {
     try {
@@ -76,6 +80,7 @@ export async function runSavePage(
         pageUrl: params.pageUrl,
         pageTitle: params.pageTitle,
         pageNote: params.pageNote,
+        tags,
         createdAt,
       });
       if (result) return { ok: true };
@@ -100,6 +105,7 @@ export async function runSavePage(
       siteName: params.siteName,
       event: params.event,
       readArticle: params.readArticle,
+      tags,
       createdAt,
     });
     if (bookmark.articleWords) {
@@ -149,6 +155,8 @@ export interface SaveNoteOrchestratorParams {
   rs: DirectRS;
   noteTitle: string;
   noteBody: string;
+  /** The Tags field as typed: names separated by spaces or commas. */
+  tags?: string;
   generateId?: () => string;
   now?: () => string;
 }
@@ -166,12 +174,14 @@ export async function runSaveNote(
   const id = params.generateId?.() ?? crypto.randomUUID();
   const createdAt = params.now?.() ?? new Date().toISOString();
 
+  const tags = parseTagList(params.tags ?? '');
   const item: NoteItem = {
     id,
     type: 'note',
     title: params.noteTitle.trim() || noteTitleFromBody(body),
     body,
     createdAt,
+    ...(tags.length ? { tags } : {}),
   };
 
   try {

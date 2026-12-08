@@ -3,6 +3,8 @@
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import {
     applyCardDraft,
+    applyCardEdits,
+    baselineAfterSave,
     clearCardDraft,
     createCardDraft,
     draftsEqual,
@@ -12,7 +14,7 @@
     type CardDraft,
   } from '../lib/card-draft';
   import { lockText } from '../lib/calendar-sync';
-  import { storeItem } from '../lib/stores';
+  import { updateItem } from '../lib/stores';
   import MarkdownContentField from './add-entry/MarkdownContentField.svelte';
 
   export type SaveStatus = 'saved' | 'pending' | 'saving' | 'error' | 'restored';
@@ -20,6 +22,8 @@
     title: string;
     body: string;
   }
+  /** The editor's unsaved edits, applied to whichever copy of the card. */
+  export type TakenEdits = (card: InboxItem) => InboxItem;
 
   let {
     item,
@@ -27,7 +31,7 @@
     flush = $bindable<() => Promise<void>>(async () => {}),
     retry = $bindable<() => void>(() => {}),
     discard = $bindable<() => void>(() => {}),
-    takeEdits = $bindable<() => Promise<InboxItem>>(async () => item),
+    takeEdits = $bindable<() => Promise<TakenEdits>>(async () => (card) => card),
     text = $bindable<CardText>({ title: '', body: '' }),
     onfetchurlpreview = undefined,
     fetchingUrlPreview = false,
@@ -43,12 +47,13 @@
      */
     discard?: () => void;
     /**
-     * The card with any unsaved edits applied, without writing it. Holds the
-     * pending autosave so the caller can fold the edits into its own single
-     * write (a second quick write to the same path can 412 and be dropped).
-     * Call `retry` if that write fails.
+     * Take the unsaved edits without writing them. Holds the pending
+     * autosave so the caller can fold the edits into its own single write
+     * (a second quick write to the same path can 412 and be dropped): it
+     * gets a function that applies them to a copy of the card, to call on
+     * the stored card inside that write. Call `retry` if the write fails.
      */
-    takeEdits?: () => Promise<InboxItem>;
+    takeEdits?: () => Promise<TakenEdits>;
     /** The title and body as typed, saved or not — for read-only views. */
     text?: CardText;
     onfetchurlpreview?: () => void;
@@ -112,6 +117,9 @@
     saveTimer = setTimeout(() => void persist().catch(() => {}), 700);
   }
 
+  /** The save under way: its snapshot and the baseline it measured against. */
+  let writing: { written: CardDraft; against: CardDraft } | null = null;
+
   async function persist(): Promise<void> {
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -126,14 +134,38 @@
 
     const savingRevision = revision;
     const snapshot = $state.snapshot(draft);
+    const synced = $state.snapshot(syncedDraft);
     const target = currentItem;
+    writing = { written: snapshot, against: synced };
     status = 'saving';
-    savePromise = storeItem(applyCardDraft(target, snapshot));
+    // Applied to the card as it is stored when this write's turn comes, not
+    // to the copy held here: a tag, pin or schedule written a moment ago may
+    // still be ahead of us in the card's queue, and storing our older copy
+    // would undo it (#424). A card that is no longer in the store is still
+    // written, from the copy we hold and with everything on screen: the
+    // save on teardown relies on that, and there is no stored card to
+    // tell the user's fields from anyone else's.
+    savePromise = updateItem(target.id, (stored) =>
+      stored
+        ? applyCardEdits(stored, snapshot, synced)
+        : applyCardDraft(target, snapshot),
+    ).then(() => {});
     try {
       await savePromise;
+      // What was just written is what the card now holds, also when more
+      // was typed while it was being written: the next save measures the
+      // newer text against this, not against the card as it was before.
+      // (Otherwise typing a field back to its old value during the save
+      // would look like no edit at all, and the value just written stayed.)
+      // Fields this save did not write keep the baseline they have now: the
+      // store may have shown a newer value for them while it was in flight.
+      syncedDraft = baselineAfterSave(
+        $state.snapshot(syncedDraft),
+        snapshot,
+        synced,
+      );
       if (revision === savingRevision) {
         persistedRevision = savingRevision;
-        syncedDraft = structuredClone(snapshot);
         clearCardDraft(target.id, localStorage);
         status = 'saved';
       } else {
@@ -146,6 +178,7 @@
       throw error;
     } finally {
       savePromise = null;
+      writing = null;
     }
   }
 
@@ -167,7 +200,9 @@
     discarded = true;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = undefined;
-    return applyCardDraft(currentItem, $state.snapshot(draft));
+    const snapshot = $state.snapshot(draft);
+    const synced = $state.snapshot(syncedDraft);
+    return (card) => applyCardEdits(card, snapshot, synced);
   };
 
   if (recovered) {
@@ -179,7 +214,7 @@
   // back button, a nav tap), a deleted-elsewhere card, a parent re-key.
   // Dropping the debounce timer there stranded the edit in the device-local
   // draft, where it never synced until this exact card was reopened on this
-  // exact device. Fire the save instead; storeItem outlives the component.
+  // exact device. Fire the save instead; the write outlives the component.
   onDestroy(() => {
     if (discarded || !hasPendingEdit()) {
       if (saveTimer) clearTimeout(saveTimer);
@@ -227,7 +262,16 @@
     currentItem = external;
     untrack(() => {
       if (revision > persistedRevision) {
-        const merged = mergeExternalCardDraft(draft, syncedDraft, external);
+        const merged = mergeExternalCardDraft(
+          draft,
+          syncedDraft,
+          external,
+          writing ?? undefined,
+        );
+        // What the store shows is the new baseline: a field taken from it
+        // here is not an edit of the user's, and must not be written back
+        // over a still newer value at the next save.
+        syncedDraft = createCardDraft(external);
         if (merged) {
           draft = merged;
           noteExternalDraftChange();

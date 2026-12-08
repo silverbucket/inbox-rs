@@ -3,7 +3,55 @@ import {
   bookmarkUrlFromNoteBody,
   bookmarkUrlFromText,
   detectCaptureKind,
+  splitCaptionTags,
+  splitNoteTags,
 } from './capture-detect';
+
+describe('splitCaptionTags', () => {
+  it("takes the #words out of a file's caption", () => {
+    expect(splitCaptionTags(' the new bed #garden ')).toEqual({
+      title: 'the new bed',
+      tags: ['garden'],
+    });
+  });
+
+  it('leaves no title when the caption is nothing but tags', () => {
+    expect(splitCaptionTags('#garden #Spring')).toEqual({
+      title: '',
+      tags: ['garden', 'spring'],
+    });
+  });
+
+  it('leaves a caption without tags as typed', () => {
+    expect(splitCaptionTags('  Invoice #123 ')).toEqual({
+      title: 'Invoice #123',
+      tags: [],
+    });
+    expect(splitCaptionTags('')).toEqual({ title: '', tags: [] });
+  });
+});
+
+describe('splitNoteTags', () => {
+  it('takes the #words out of a one-line note', () => {
+    expect(splitNoteTags('buy seeds #garden')).toEqual({
+      body: 'buy seeds',
+      tags: ['garden'],
+    });
+  });
+
+  it('leaves text without tags, or of several lines, exactly as it is', () => {
+    expect(splitNoteTags('  just a  thought ')).toEqual({
+      body: '  just a  thought ',
+      tags: [],
+    });
+    const lines = 'Agenda\n#garden beds';
+    expect(splitNoteTags(lines)).toEqual({ body: lines, tags: [] });
+    expect(splitNoteTags('Fix issue #123')).toEqual({
+      body: 'Fix issue #123',
+      tags: [],
+    });
+  });
+});
 
 describe('detectCaptureKind', () => {
   it('treats empty / whitespace as empty', () => {

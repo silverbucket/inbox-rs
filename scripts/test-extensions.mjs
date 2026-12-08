@@ -62,6 +62,17 @@ const server = createServer(async (req, res) => {
     res.writeHead(201).end();
     return;
   }
+  // The items already stored: the popup reads their tags to suggest them.
+  if (req.url === '/storage/inbox/items/') {
+    res.setHeader('Content-Type', 'application/ld+json');
+    res.end(JSON.stringify({ items: { existing: { ETag: '"1"' } } }));
+    return;
+  }
+  if (req.url === '/storage/inbox/items/existing') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 'existing', tags: ['walks', 'ideas'] }));
+    return;
+  }
   if (req.url === '/storage/inbox/config/user') {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(userSettings));
@@ -486,8 +497,16 @@ try {
       }
       await browser.goto(popupUrl);
       await browser.click('.tabs button:nth-child(2)');
-      await browser.fill('input', 'An idea to revisit');
+      await browser.fill(
+        'input[placeholder="Title (optional)"]',
+        'An idea to revisit',
+      );
       await browser.fill('textarea', 'Make time for a short walk after lunch.');
+      // Tags: one typed, one picked from the tags already in storage.
+      await browser.fill('input[aria-label="Tags"]', 'Health wa');
+      await browser.wait('.offers button');
+      assert.equal(await browser.text('.offers button'), '#walks');
+      await browser.click('.offers button');
       await browser.screenshot(join(screenshots, `${target}-quick-note.png`));
       assertPngSize(join(screenshots, `${target}-quick-note.png`));
       rejectWrites = true;
@@ -500,6 +519,7 @@ try {
       const note = JSON.parse(uploads.at(-1).body);
       assert.equal(note.type, 'note');
       assert.equal(note.body, 'Make time for a short walk after lunch.');
+      assert.deepEqual(note.tags, ['health', 'walks']);
       await browser.goto(optionsUrl);
       const result = await browser.evaluate(
         async (base) =>
@@ -524,7 +544,7 @@ try {
       await browser.goto(popupUrl);
       await browser.wait('.not-connected');
       console.log(
-        `${target}: installed; metadata, page html${browser.saveFromToolbar ? ', article copy from the toolbar' : ''}, bookmark, note, failed-save retry, image upload and disconnect passed`,
+        `${target}: installed; metadata, page html${browser.saveFromToolbar ? ', article copy from the toolbar' : ''}, bookmark, note with typed and suggested tags, failed-save retry, image upload and disconnect passed`,
       );
     } finally {
       rejectWrites = false;

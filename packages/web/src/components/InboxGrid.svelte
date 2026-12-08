@@ -20,15 +20,47 @@
   import DuplicateCompare from './DuplicateCompare.svelte';
   import InboxCard from './InboxCard.svelte';
   import TriagePanel from './TriagePanel.svelte';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    type TagFilter,
+    toggleTag,
+  } from '../lib/tags';
+  import TagFilterBar from './tags/TagFilterBar.svelte';
 
   let {
     onselect,
     onconnect,
+    tagFilter: picked = $bindable(NO_TAG_FILTER),
   }: {
     onselect: (item: InboxItem) => void;
     onconnect: () => void;
+    /** The tags the Inbox is narrowed to. Hoisted by App, which gives a new
+        capture the active tags. View state: never stored or synced. */
+    tagFilter?: TagFilter;
   } = $props();
-  const inboxItems = $derived($sortedItems);
+
+  // ── Tag filter ──────────────────────────────────────────────────────
+  // Narrows the cards to sort, and with them the age groups, the count and
+  // what Process inbox walks. A tag no inbox card carries any more stops
+  // filtering, for good.
+  const everyItem = $derived($sortedItems);
+  // Archived cards are listed here too (collapsed), and their tags can be
+  // picked: a tag only they carry is still a tag in use.
+  const everyListed = $derived([...everyItem, ...$archivedItems]);
+  const filter = $derived(pruneFilter(picked, everyListed));
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(everyListed.some((i) => itemTags(i).length > 0));
+  const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
+  const inboxItems = $derived(
+    filtering ? everyItem.filter((i) => matchesTagFilter(i, filter)) : everyItem,
+  );
 
   // Age groups: what just arrived, the rest, and what has sat for months.
   const groups = $derived(groupInbox(inboxItems, $now));
@@ -38,7 +70,11 @@
   // Cards archived by adding them to a calendar. Collapsed by default,
   // mirroring the Todos page's "N completed" pattern — same mental model:
   // handled, out of the way, still reachable.
-  const archived = $derived($archivedItems);
+  const archived = $derived(
+    filtering
+      ? $archivedItems.filter((i) => matchesTagFilter(i, filter))
+      : $archivedItems,
+  );
   let archivedExpanded = $state(false);
 
   // Incremental rendering: mount cards in pages of PAGE as the user scrolls,
@@ -77,7 +113,9 @@
   // An inbox card can repeat one that is already filed, not only another
   // inbox card.
   const duplicates = $derived(
-    findDuplicates(inboxItems, outsideInbox($items, $collections)),
+    // The whole inbox, not what the tag filter shows: a card is a duplicate
+    // of another whether or not that other one is on screen.
+    findDuplicates(everyItem, outsideInbox($items, $collections)),
   );
   /** The card and its copies shown side by side, or null. */
   let comparing = $state<string[] | null>(null);
@@ -178,15 +216,26 @@
   });
 </script>
 
+<!-- Counts every card listed on the page, archived ones too: their tags
+     can be picked, and the cards they match are shown below. -->
+{#snippet tagFilterRow()}
+  <div class="tag-filter-row">
+    <TagFilterBar items={everyListed} {filter} shown={inboxItems.length + archived.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
+  </div>
+{/snippet}
+
 <!-- While Process inbox is open it stays mounted even once the last card
      is handled, so its summary and Close button still show. -->
-{#if inboxItems.length === 0 && !triageQueue && $restoring}
+{#if everyItem.length === 0 && !triageQueue && $restoring}
   <!-- Local data or a stored session is still loading: show neither empty
        state yet, so a returning user doesn't flash first-run. -->
   <div class="inbox-zero" aria-busy="true"></div>
-{:else if inboxItems.length === 0 && !triageQueue && !$connected}
+{:else if everyItem.length === 0 && !triageQueue && !$connected}
   <!-- First run (or signed out): nothing has been "caught up" yet, so explain
        where the inbox lives instead of celebrating an empty one. -->
+  {#if hasTags}
+    {@render tagFilterRow()}
+  {/if}
   <div class="inbox-zero first-run">
     <div class="zero-glow"></div>
     <h2 class="zero-heading">Your inbox, on your own storage</h2>
@@ -197,7 +246,11 @@
     <button class="connect-cta" type="button" onclick={onconnect}>Connect storage</button>
     <p class="zero-hint">Or start capturing now — it stays in this browser until you connect.</p>
   </div>
-{:else if inboxItems.length === 0 && !triageQueue}
+{:else if everyItem.length === 0 && !triageQueue}
+  {#if hasTags}
+    <!-- Nothing left to sort, but the archived cards below carry tags. -->
+    {@render tagFilterRow()}
+  {/if}
   <div class="inbox-zero">
     <div class="zero-glow"></div>
     <div class="zero-icon">
@@ -213,6 +266,9 @@
     </p>
   </div>
 {:else}
+  {#if hasTags}
+    {@render tagFilterRow()}
+  {/if}
   {#if inboxItems.length > 0}
   <div class="status-bar">
     <span><span class="status-count">{inboxItems.length}</span> {inboxItems.length === 1 ? 'item' : 'items'} to sort</span>
@@ -244,7 +300,7 @@
           <div class="grid-wrap">
             <div class="grid">
               {#each g.shown as item (item.id)}
-                <InboxCard {item} {onselect} hints={hintsFor(item)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} />
+                <InboxCard {item} {onselect} hints={hintsFor(item)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} activeTags={filter.tags} ontagpick={pickTag} />
               {/each}
             </div>
           </div>
@@ -307,7 +363,7 @@
       <div class="grid-wrap">
         <div class="grid archived-grid">
           {#each visibleArchived as item (item.id)}
-            <InboxCard {item} {onselect} />
+            <InboxCard {item} {onselect} activeTags={filter.tags} ontagpick={pickTag} />
           {/each}
         </div>
         {#if archivedVisibleCount < archived.length}
@@ -330,6 +386,10 @@
 {/if}
 
 <style>
+  .tag-filter-row {
+    margin-bottom: 0.75rem;
+  }
+
   .status-bar {
     display: flex;
     flex-wrap: wrap;

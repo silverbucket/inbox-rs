@@ -6,13 +6,60 @@
  * only when a single action gets meaningfully complex.
  */
 
+const TEXT_ENTRY =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+/**
+ * Focus `node` on the next animation frame, unless the user has already
+ * moved on from it.
+ *
+ * The frame can arrive late on a busy device: after the field has been
+ * typed in and the next one tapped. Focusing then takes the caret back, and
+ * what is typed next lands in the wrong field (#427). So the focus is
+ * skipped when, by the time the frame comes, focus is in another field of
+ * the same form or dialog and either this field has been and gone (it had
+ * focus and lost it) or a key or pointer has gone down since.
+ *
+ * Focus anywhere else is left to the caller's intent: the button that
+ * opened the form, a field behind the dialog, or whatever a focus trap
+ * picked first are all taken over, as before.
+ */
+function focusOnNextFrame(node: HTMLElement) {
+  let beenAndGone = false;
+  let acted = false;
+  const onFocusOut = () => {
+    beenAndGone = true;
+  };
+  const onAct = () => {
+    acted = true;
+  };
+  node.addEventListener('focusout', onFocusOut);
+  document.addEventListener('pointerdown', onAct, true);
+  document.addEventListener('keydown', onAct, true);
+  requestAnimationFrame(() => {
+    node.removeEventListener('focusout', onFocusOut);
+    document.removeEventListener('pointerdown', onAct, true);
+    document.removeEventListener('keydown', onAct, true);
+    const active = document.activeElement;
+    const movedOn =
+      (beenAndGone || acted) &&
+      active instanceof HTMLElement &&
+      active !== node &&
+      active.matches(TEXT_ENTRY) &&
+      !!node.closest('form, [role="dialog"]')?.contains(active);
+    if (!movedOn) node.focus();
+  });
+}
+
 /**
  * Focus the bound element on the next animation frame.
  *
  * Used by modal text inputs so the user can start typing immediately when the
  * modal appears. The rAF delay lets layout/portal timing settle before the
  * focus call — focusing synchronously during mount fights with Svelte's
- * transitions on some browsers (Safari in particular).
+ * transitions on some browsers (Safari in particular). A user who has
+ * already moved to another field of the form by then is left there (see
+ * {@link focusOnNextFrame}).
  *
  * Example:
  * ```svelte
@@ -20,7 +67,7 @@
  * ```
  */
 export function autofocus(node: HTMLElement) {
-  requestAnimationFrame(() => node.focus());
+  focusOnNextFrame(node);
 }
 
 /**
@@ -43,7 +90,7 @@ export function autofocus(node: HTMLElement) {
  * unused-variable analysis and get falsely flagged.
  */
 export function autofocusIf(node: HTMLElement, enabled: boolean) {
-  if (enabled) requestAnimationFrame(() => node.focus());
+  if (enabled) focusOnNextFrame(node);
 }
 
 /**

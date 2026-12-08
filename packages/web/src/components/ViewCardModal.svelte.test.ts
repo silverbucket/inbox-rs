@@ -3,10 +3,28 @@ import type { InboxItem } from '@inbox-rs/rs-module';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { moveItemToCollection, storeItem } = vi.hoisted(() => ({
-  moveItemToCollection: vi.fn().mockResolvedValue(undefined),
-  storeItem: vi.fn().mockResolvedValue(undefined),
-}));
+// Card rewrites go through `updateItem`, which hands over the stored card.
+// `stored` is that store; `storeItem` records what was written.
+const { moveItemToCollection, storeItem, updateItem, stored } = vi.hoisted(
+  () => {
+    const stored = new Map<string, unknown>();
+    const storeItem = vi.fn().mockResolvedValue(undefined);
+    const updateItem = vi.fn(
+      (id: string, update: (current: unknown) => unknown) => {
+        const next = update(stored.get(id));
+        return Promise.resolve(next ? storeItem(next) : undefined).then(
+          () => next,
+        );
+      },
+    );
+    return {
+      moveItemToCollection: vi.fn().mockResolvedValue(undefined),
+      storeItem,
+      updateItem,
+      stored,
+    };
+  },
+);
 
 vi.mock('../lib/stores', async () => {
   const { writable } = await import('svelte/store');
@@ -22,7 +40,7 @@ vi.mock('../lib/stores', async () => {
     deleteItem: vi.fn().mockResolvedValue(undefined),
     moveItemToCollection,
     loadFileBlobUrl: vi.fn(),
-    storeItem,
+    updateItem,
   };
 });
 
@@ -43,6 +61,7 @@ describe('ViewCardModal actions menu', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    stored.clear();
     onclose = vi.fn();
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -227,6 +246,50 @@ describe('ViewCardModal actions menu', () => {
     });
   });
 
+  it('fetches the link the note holds now, not the one it showed when pressed', async () => {
+    // The link was just retyped: the editor's save has reached the store
+    // but not yet the copy the modal was handed.
+    const before = 'https://example.com/old';
+    const now = 'https://example.com/new';
+    const note: InboxItem = {
+      id: 'retyped-link',
+      type: 'note',
+      title: before,
+      body: before,
+      createdAt: '2026-08-10T13:59:00.000Z',
+    };
+    render(note);
+    stored.set(note.id, { ...note, title: now, body: now });
+
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Fetch link preview'))
+      ?.click();
+    await vi.waitFor(() => {
+      expect(storeItem).toHaveBeenCalledWith(
+        expect.objectContaining({ id: note.id, type: 'bookmark', url: now }),
+      );
+    });
+  });
+
+  it('leaves a note that no longer holds only a link as it is', async () => {
+    const url = 'https://example.com/old';
+    const note: InboxItem = {
+      id: 'no-longer-a-link',
+      type: 'note',
+      title: url,
+      body: url,
+      createdAt: '2026-08-10T13:59:00.000Z',
+    };
+    render(note);
+    stored.set(note.id, { ...note, body: `${url} and some thoughts on it` });
+
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Fetch link preview'))
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(storeItem).not.toHaveBeenCalled();
+  });
+
   it('places primary image content before the shared More details widget', () => {
     render({
       id: 'image-1',
@@ -273,5 +336,34 @@ describe('ViewCardModal actions menu', () => {
       host.querySelector('[role="dialog"][aria-label="Choose collection"]'),
     ).toBeNull();
     expect(onclose).toHaveBeenCalledOnce();
+  });
+
+  it('converts the stored card, keeping a change that has not reached the modal yet', async () => {
+    // #424: the tag was written a moment ago; the modal still holds the
+    // copy from before it.
+    render({ ...item, collectionId: 'collection-1' });
+    stored.set('note-1', {
+      ...item,
+      collectionId: 'collection-1',
+      tags: ['garden'],
+      pinned: true,
+    });
+
+    const makeTodo = Array.from(host.querySelectorAll('button')).find(
+      (button) => button.textContent?.includes('Make a todo'),
+    );
+    makeTodo?.click();
+
+    await vi.waitFor(() => {
+      expect(storeItem).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'note-1',
+          isTodo: true,
+          completed: false,
+          tags: ['garden'],
+          pinned: true,
+        }),
+      );
+    });
   });
 });

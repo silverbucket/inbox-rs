@@ -1,4 +1,5 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
+import { cleanTags } from '@inbox-rs/rs-module';
 import { get } from 'svelte/store';
 import { fillNewBookmark } from './article-copy';
 import {
@@ -7,7 +8,7 @@ import {
   buildImageItem,
   buildNoteItem,
 } from './build-item';
-import { detectCaptureKind } from './capture-detect';
+import { detectCaptureKind, splitNoteTags } from './capture-detect';
 import {
   downloadDirectImage,
   imageNameFromUrl,
@@ -17,6 +18,16 @@ import { collections, moveItemToCollection, storeItem } from './stores';
 
 export { downloadDirectImage } from './direct-image';
 
+export interface CaptureOptions {
+  /**
+   * Read `#words` as tags. For text the user typed only: a pasted sentence
+   * or tweet has hashtags of its own, and those are content, not filing.
+   */
+  readTags?: boolean;
+  /** Tags the capture gets whatever it is: the ones its list is filtered by. */
+  tags?: readonly string[];
+}
+
 /** Detect, build and store a quick capture. Returns the created item so the
  *  caller can offer Undo; null when there's nothing to capture. When a
  *  collectionId is given (capturing from a collection view), the item is filed
@@ -24,8 +35,19 @@ export { downloadDirectImage } from './direct-image';
 export async function captureDetected(
   raw: string,
   collectionId?: string,
+  options: CaptureOptions = {},
 ): Promise<{ item: InboxItem } | null> {
-  const detected = detectCaptureKind(raw);
+  const found = detectCaptureKind(raw);
+  // `#words` typed in a one-line note are its tags. A link is never read
+  // for them (its `#` is a fragment), nor is pasted text.
+  const typed =
+    options.readTags && found.kind === 'note'
+      ? splitNoteTags(found.body)
+      : null;
+  const detected: typeof found = typed
+    ? { kind: 'note', body: typed.body }
+    : found;
+  const tags = cleanTags([...(options.tags ?? []), ...(typed?.tags ?? [])]);
   const ctx = { id: crypto.randomUUID(), createdAt: new Date().toISOString() };
 
   if (detected.kind === 'empty') return null;
@@ -81,6 +103,7 @@ export async function captureDetected(
     built.item.sourceUrl =
       detected.kind === 'bookmark' ? detected.url : undefined;
   }
+  if (tags.length) built.item.tags = tags;
 
   // Stored pre-filed so the item is written once; the move only registers
   // it in the collection's itemIds (see moveItemToCollection). The returned
@@ -111,6 +134,7 @@ export async function captureFile(
   file: File,
   caption = '',
   collectionId?: string,
+  tags: readonly string[] = [],
 ): Promise<{ item: InboxItem } | null> {
   const ctx = { id: crypto.randomUUID(), createdAt: new Date().toISOString() };
   const title = caption.trim();
@@ -127,6 +151,8 @@ export async function captureFile(
     : await buildDocumentItem(ctx, { title, description: '', file });
   // The builders only return null without a file; we always pass one.
   if (!built) return null;
+  const clean = cleanTags(tags);
+  if (clean.length) built.item.tags = clean;
 
   // Stored pre-filed so the item is written once; the move only registers
   // it in the collection's itemIds (see moveItemToCollection). The returned

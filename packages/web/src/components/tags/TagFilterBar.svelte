@@ -1,11 +1,12 @@
 <script lang="ts">
   /**
-   * Narrow a board to the cards carrying certain tags. Wide screens get a
-   * row of tag chips; phones get one button that opens a sheet, so the
-   * column strip stays the only row of chips there.
+   * Narrow a list (a board, the Todos page, a collection, the Inbox) to the
+   * items carrying certain tags. Wide screens get a row of tag chips; phones
+   * get one button that opens a sheet, so a board's column strip stays the
+   * only row of chips there.
    *
-   * The filter is view state: it lives in the board that renders this and
-   * is never stored or synced.
+   * The filter is view state: it lives in the list that renders this and is
+   * never stored or synced.
    */
   import type { InboxItem } from '@inbox-rs/rs-module';
   import {
@@ -25,20 +26,25 @@
     filter,
     shown,
     onchange,
+    nouns = ['card', 'cards'],
   }: {
-    /** Every card on the board, filtered or not. */
+    /** Everything in the list, filtered or not. */
     items: InboxItem[];
     filter: TagFilter;
-    /** How many cards the filter leaves. */
+    /** How many of them the filter leaves. */
     shown: number;
     onchange: (next: TagFilter) => void;
+    /** What the list calls its items: one, and several. */
+    nouns?: readonly [string, string];
   } = $props();
+
+  const noun = (n: number) => (n === 1 ? nouns[0] : nouns[1]);
 
   const choices = $derived(tagChoices(items, filter));
   const untagged = $derived(items.filter((i) => itemTags(i).length === 0).length);
   const filtering = $derived(isFiltering(filter));
   const activeCount = $derived(filter.untagged ? 1 : filter.tags.length);
-  const summary = $derived(`${shown} of ${items.length} ${items.length === 1 ? 'card' : 'cards'}`);
+  const summary = $derived(`${shown} of ${items.length} ${noun(items.length)}`);
 
   let sheetOpen = $state(false);
 </script>
@@ -57,7 +63,7 @@
         class="bx-chip"
         aria-pressed={choice.on}
         disabled={!choice.on && choice.count === 0}
-        title={!choice.on && choice.count === 0 ? 'No card has this tag as well' : undefined}
+        title={!choice.on && choice.count === 0 ? `No ${nouns[0]} has this tag as well` : undefined}
         onclick={() => onchange(toggleTag(filter, choice.tag))}
       >#{choice.tag} <span class="n">{choice.count}</span></button>
     {/each}
@@ -96,7 +102,7 @@
 
   {#if filtering}
     <p class="status" role="status">
-      <span><span class="wide-only">Showing </span><strong>{summary}</strong></span>
+      <span><span class="wide-only">Showing{' '}</span><strong>{summary}</strong></span>
       <button type="button" class="bx-link wide-only" onclick={() => onchange(NO_TAG_FILTER)}>Clear filter</button>
     </p>
   {/if}
@@ -132,7 +138,7 @@
     {#snippet footer()}
       <button type="button" class="bx-btn" disabled={!filtering} onclick={() => onchange(NO_TAG_FILTER)}>Clear</button>
       <button type="button" class="bx-btn bx-primary" onclick={() => (sheetOpen = false)}>
-        Show {shown} {shown === 1 ? 'card' : 'cards'}
+        Show {shown} {noun(shown)}
       </button>
     {/snippet}
   </Sheet>

@@ -8,6 +8,7 @@
   import { onDestroy, onMount } from 'svelte';
   import {
     allTodos, visibleTodos, visibleOnCalendarTodos, reorderTodosGlobal,
+    spliceIntoOrder,
     collections, sortedGroups, appConfig, updateConfig,
     clearSessionVisibleTodos, setItemPlan,
   } from '../lib/stores';
@@ -26,8 +27,22 @@
   import TodosCalendar from './TodosCalendar.svelte';
   import SlippedReview from './SlippedReview.svelte';
   import Fab from './Fab.svelte';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    type TagFilter,
+    toggleTag,
+  } from '../lib/tags';
+  import TagFilterBar from './tags/TagFilterBar.svelte';
 
-  let { onselect, onaddtodo, onaddtodoincollection, quickDraft = $bindable('') }: {
+  let { onselect, onaddtodo, onaddtodoincollection, quickDraft = $bindable(''), tagFilter: picked = $bindable(NO_TAG_FILTER) }: {
+    /** The tags the page is narrowed to, in every view. Hoisted by App, which
+        opens the add form and gives a new todo the active tags. View state:
+        never stored or synced. */
+    tagFilter?: TagFilter;
     onselect: (item: InboxItem) => void;
     /** Opens the add-todo modal with optional title and destination context.
         Callers may pass a collection explicitly; the quick-key path passes
@@ -46,7 +61,24 @@
     quickDraft?: string;
   } = $props();
 
-  const todos = $derived($visibleTodos);
+  // ── Tag filter ──────────────────────────────────────────────────────────
+  // Applied here, before anything is derived from the list, so every view
+  // (Today, Plan, Board, Calendar) and every section count follows it.
+  // A tag no todo carries any more stops filtering, for good.
+  const everyTodo = $derived($visibleTodos);
+  // Todos moved to a calendar are listed here too (collapsed), and their
+  // tags can be picked: a tag only they carry is still a tag in use.
+  const everyListed = $derived([...everyTodo, ...$visibleOnCalendarTodos]);
+  const filter = $derived(pruneFilter(picked, everyListed));
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(everyListed.some((t) => itemTags(t).length > 0));
+  const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
+  const todos = $derived(
+    filtering ? everyTodo.filter((t) => matchesTagFilter(t, filter)) : everyTodo,
+  );
   // Todos deliberately filed into a hidden collection stay listed while the
   // page is open; leaving it hands the list back to the filter.
   // Session pins belong to one visit: start clean (a todo modal elsewhere
@@ -85,8 +117,16 @@
 
   // Todos moved to a calendar — the calendar owns them now. Collapsed by
   // default; local state only (unlike completed, no cross-device flag yet).
-  const onCalendarTodos = $derived($visibleOnCalendarTodos);
+  const onCalendarTodos = $derived(
+    filtering
+      ? $visibleOnCalendarTodos.filter((t) => matchesTagFilter(t, filter))
+      : $visibleOnCalendarTodos,
+  );
   let onCalendarExpanded = $state(false);
+  /** Whether there is anything to list at all, filtered or not. */
+  const hasAnyTodo = $derived(
+    everyTodo.length > 0 || $visibleOnCalendarTodos.length > 0,
+  );
 
   let isTouchDevice = $state(false);
 
@@ -226,11 +266,22 @@
         pendingArrivals.clear();
         return;
       }
+      const shown = [
+        ...dueTodos.map(t => t.id),
+        ...HORIZON_ORDER.flatMap(s => (dndSections[s] ?? []).map(t => t.id)),
+      ];
       const job: SettleJob = {
-        order: [
-          ...dueTodos.map(t => t.id),
-          ...HORIZON_ORDER.flatMap(s => (dndSections[s] ?? []).map(t => t.id)),
-        ],
+        // While a tag filter hides some todos they keep their places: the
+        // order written is the whole list, with the todos on screen
+        // rearranged among the places they held. (Written as dragged, a
+        // list with no saved order yet would drop the hidden ones to the
+        // end.)
+        order: filtering
+          ? spliceIntoOrder(
+              everyTodo.filter(t => !t.completed).map(t => t.id),
+              shown,
+            )
+          : shown,
         arrivals: [...pendingArrivals.entries()],
       };
       pendingArrivals.clear();
@@ -401,7 +452,7 @@
 <div class="todos-page">
   <header class="page-heading">
     <div><h1>{narrow ? (VIEWS.find(v => v.id === view)?.label ?? 'Plan') : 'Todos'}</h1><p class="page-description">A little focus for what’s next.</p></div>
-    {#if openTodos.length || completedTodos.length || onCalendarTodos.length}
+    {#if hasAnyTodo}
     <div class="view-switch" role="group" aria-label="Todos view">
       {#each VIEWS as v (v.id)}
         <button type="button" class="view-btn" class:phone-primary={v.id === 'today' || v.id === 'horizon'} aria-label={`${v.label} view`} aria-pressed={view === v.id} onclick={() => setView(v.id)}>
@@ -463,6 +514,8 @@
             out:reorderFade.fade={{ duration: 120 }}
           >
             <TodoRow
+              activeTags={filter.tags}
+              ontagpick={pickTag}
               as="div"
               {todo}
               collection={lookupCollection(todo.collectionId)}
@@ -493,6 +546,8 @@
           <ul class="todo-list" role="list">
             {#each dueTodos as todo (todo.id)}
               <TodoRow
+                activeTags={filter.tags}
+                ontagpick={pickTag}
                 {todo}
                 stacked
                 collection={lookupCollection(todo.collectionId)}
@@ -550,7 +605,7 @@
     </div>
   {/snippet}
 
-  {#if openTodos.length === 0 && completedTodos.length === 0 && onCalendarTodos.length === 0}
+  {#if !hasAnyTodo}
     <!-- Lead with the composer so its input lines up with the inbox capture
          bar. The toolbar's Fab is hidden on desktop (the input + ⌘⇧↵ handle
          capture) and a floating + circle on mobile. -->
@@ -564,8 +619,17 @@
       <p class="empty-hint empty-hint--mobile">Tap + to capture one. Organize it later.</p>
     </div>
   {:else}
-    <TodoQuickAdd hideOnMobile compact focusOnMount bind:quickTitle={quickDraft} onopenmodal={(t, c, p) => onaddtodo(t, c, p)} />
+    <TodoQuickAdd hideOnMobile compact focusOnMount bind:quickTitle={quickDraft} tags={filter.tags} onopenmodal={(t, c, p) => onaddtodo(t, c, p)} />
     {@render todoToolbar()}
+    {#if hasTags}
+      <div class="tag-filter-row">
+        <!-- Counts every todo the page holds, whichever view is showing a
+             part of them: done ones and those moved to a calendar too.
+             The same list decides which tags can be picked and when a
+             filter is dropped, so the three never disagree. -->
+        <TagFilterBar items={everyListed} {filter} shown={todos.length + onCalendarTodos.length} nouns={['todo', 'todos']} onchange={(next) => (picked = next)} />
+      </div>
+    {/if}
 
 
     <!-- Hidden while the On-calendar receipts are open: those rows ignore swipes. -->
@@ -583,6 +647,8 @@
         onaddincollection={onaddtodoincollection}
         onreview={() => (reviewOpen = true)}
         onshowplan={() => setView('horizon')}
+        activeTags={filter.tags}
+        ontagpick={pickTag}
       />
     {:else if view === 'calendar'}
       <TodosCalendar
@@ -613,6 +679,8 @@
         <ul class="todo-list" role="list">
           {#each dueTodos as todo (todo.id)}
             <TodoRow
+              activeTags={filter.tags}
+              ontagpick={pickTag}
               {todo}
               alignHandle
               collection={lookupCollection(todo.collectionId)}
@@ -697,6 +765,8 @@
             {#each completedTodos as todo (todo.id)}
               <div in:fade={{ duration: 150 }}>
                 <TodoRow
+                  activeTags={filter.tags}
+                  ontagpick={pickTag}
                   {todo}
                   collection={lookupCollection(todo.collectionId)}
                   group={lookupGroup(todo.collectionId)}
@@ -731,6 +801,8 @@
           >
             {#each onCalendarTodos as todo (todo.id)}
               <TodoRow
+                activeTags={filter.tags}
+                ontagpick={pickTag}
                 {todo}
                 readonly
                 collection={lookupCollection(todo.collectionId)}
@@ -755,6 +827,7 @@
 </div>
 
 <style>
+  .tag-filter-row { margin: 0.1rem 0 0.9rem; }
   .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; }
   .page-heading h1 { font-size: clamp(1.8rem, 3vw, 2.35rem); font-weight: 650; letter-spacing: -0.045em; line-height: 1.2; }
   .page-description { margin-top: 0.3rem; color: var(--text-muted); font-size: 0.85rem; }

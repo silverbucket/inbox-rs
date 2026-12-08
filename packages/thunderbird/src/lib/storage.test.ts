@@ -92,5 +92,11 @@ describe('thunderbird storage wrapper', () => {
       await clearConfig();
       expect(mockRemove).toHaveBeenCalledWith('inbox-rs-config');
     });
+
+    it('forgets the tag names remembered for that account', async () => {
+      await clearConfig();
+
+      expect(mockRemove).toHaveBeenCalledWith('inbox-rs-tag-names');
+    });
   });
 });

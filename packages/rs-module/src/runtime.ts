@@ -252,6 +252,37 @@ export class DirectRS {
     return (await response.json()) as T;
   }
 
+  /**
+   * The documents in `inbox/<folder>` (a path ending in `/`) with their
+   * ETags, by name. Sub-folders are left out; a missing folder is empty.
+   */
+  async listFolder(folder: string): Promise<Record<string, string>> {
+    const response = await this.fetchImpl(this.url(folder), {
+      headers: this.headers,
+    });
+    if (response.status === 404) return {};
+    if (!response.ok) throw new Error(`List failed: ${response.status}`);
+    const listing = (await response.json()) as {
+      items?: Record<string, unknown>;
+    } | null;
+    // Current servers answer `{ items: { name: { ETag } } }`; the first
+    // drafts of the spec answered `{ name: etag }`.
+    const entries = (listing?.items ?? listing ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const documents: Record<string, string> = {};
+    for (const [name, entry] of Object.entries(entries)) {
+      if (name.endsWith('/') || name.startsWith('@')) continue;
+      const etag =
+        typeof entry === 'string'
+          ? entry
+          : (entry as { ETag?: unknown } | null)?.ETag;
+      documents[name] = typeof etag === 'string' ? etag : '';
+    }
+    return documents;
+  }
+
   /** Read the settings shared with the web app. */
   async getUserSettings(): Promise<UserSettings> {
     return (await this.getObject<UserSettings>('config/user')) ?? {};
@@ -350,3 +381,18 @@ export function createConfigStore(
     },
   };
 }
+
+export type {
+  RefreshTagNamesOptions,
+  TagNameCache,
+  TagNameStorage,
+} from './tag-names.js';
+export {
+  browserTagNameStorage,
+  countTagNames,
+  loadTagNames,
+  refreshTagNames,
+  TAG_NAMES_STORAGE_KEY,
+} from './tag-names.js';
+export type { TagCount } from './tags.js';
+export { completeTagList, suggestForTagList } from './tags.js';

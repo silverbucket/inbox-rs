@@ -31,6 +31,8 @@
   import ScheduleSheet from './ScheduleSheet.svelte';
   import { applyPlan, type Plan, planLabel } from '../lib/plan';
   import { splitTitleTags, withTags } from '../lib/tags';
+  import TagChips from './tags/TagChips.svelte';
+  import { allTags } from '../lib/tag-actions';
   import TagSuggest from './tags/TagSuggest.svelte';
   import { todayStart } from '../lib/now';
   import {
@@ -50,8 +52,12 @@
     hideOnMobile = false,
     focusOnMount = false,
     quickTitle = $bindable(''),
+    tags = [],
     onopenmodal,
   }: {
+    /** Tags every todo added here gets: the ones the list is filtered by,
+        so a new todo doesn't vanish the moment it is made. */
+    tags?: readonly string[];
     /** When set, todos are filed here and the collection select is hidden. */
     fixedCollectionId?: string;
     /** Slim variant used above an existing list. */
@@ -214,7 +220,10 @@
       // write a collection back that vanished during the store.
       // `#words` in the title become the todo's tags.
       const typed = splitTitleTags(quickTitle);
-      const unplanned = withTags(makeUnfiledTodo(typed.title), typed.tags);
+      const unplanned = withTags(makeUnfiledTodo(typed.title), [
+        ...tags,
+        ...typed.tags,
+      ]);
       const todo = pendingPlan ? applyPlan(unplanned, pendingPlan) : unplanned;
       await storeItem(
         destination && collectionMap[destination]
@@ -331,7 +340,7 @@
       }
     }}
   />
-  <TagSuggest input={quickInputEl} bind:value={quickTitle} />
+  <TagSuggest input={quickInputEl} bind:value={quickTitle} known={$allTags} />
   {#if !fixedCollectionId}
     <!-- One grid cell: the chip, plus a ✕ while it points at a collection.
          The composer keeps the last pick (see todo-destination.ts), so the
@@ -447,6 +456,10 @@
 <p class="quick-error" role="status" aria-live="polite">{quickError}</p>
 <!-- Always rendered with a fixed height so the hint never shifts content. -->
 <div class="quick-hint" class:quick-add--hide-mobile={hideOnMobile}>
+  {#if tags.length}
+    <span class="quick-tagged">Tagged <TagChips {tags} active={tags} /></span>
+    {#if quickFocused && quickTitle.trim()}<span class="sep">·</span>{/if}
+  {/if}
   {#if quickFocused && quickTitle.trim()}
     <span>↵ {fixedCollectionId ? 'Add todo' : `Add to ${destinationLabel}`}</span>
     <span class="sep">·</span>
@@ -730,6 +743,12 @@
 
   .quick-hint .sep {
     opacity: 0.4;
+  }
+
+  .quick-tagged {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
   }
 
   /* The Todos page hides the inline composer on mobile (the floating Fab is the

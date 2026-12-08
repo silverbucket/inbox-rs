@@ -16,6 +16,8 @@ The browser extension reads page metadata to support capture and saves content w
 
 The Thunderbird add-on reads the displayed message to prepare its save popup. When you click Save to Inbox, it sends the subject, sender, text body, message reference, and any note you entered to your chosen storage. It does not automatically import your mailbox or save message attachments.
 
+To suggest the tags you already use, the extension, the Thunderbird add-on and the quick capture app read your saved items from your storage when they open, and keep the tag names (not the items) on your device. Disconnecting removes them.
+
 ## Link previews and external content
 
 When link previews are enabled (the default for the browser extension), Inbox RS sends a saved page URL to a Sockethub relay to retrieve metadata. The default relay is https://sockethub.silverbucket.net/sockethub-http. In the browser extension, Save Page uses this default relay; it removes fragments and embedded HTTP credentials first, but the URL path and query can still contain personal information. Disable link previews in the web app's link-preview setting, synced to the same storage account, to disable these lookups in the extension. In the web app, a web address written on a line of its own in a note, todo, voice note or a saved link's note is looked up the same way to show a preview under it; the part after `#` is removed first, addresses containing a username or password are never sent, and the text of saved emails is never looked up. These previews are kept in that browser only and follow the same setting.
