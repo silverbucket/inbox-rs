@@ -1,4 +1,4 @@
-import type { InboxItem } from '@inbox-rs/rs-module';
+import type { InboxItem, TagCount } from '@inbox-rs/rs-module';
 import { cleanTags, normalizeTag, readsAsTitleTag } from '@inbox-rs/rs-module';
 
 /**
@@ -46,9 +46,9 @@ export function tagAtCaret(
   caret: number,
 ): { start: number; end: number; fragment: string } | null {
   const before = text.slice(0, caret);
-  const match = /(?:^|\s)#([\p{L}\p{N}_-]*)$/u.exec(before);
+  const match = /(?:^|\s)#([\p{L}\p{M}\p{N}_-]*)$/u.exec(before);
   if (!match) return null;
-  const rest = /^[\p{L}\p{N}_-]*/u.exec(text.slice(caret))?.[0] ?? '';
+  const rest = /^[\p{L}\p{M}\p{N}_-]*/u.exec(text.slice(caret))?.[0] ?? '';
   return {
     start: caret - match[1].length - 1,
     end: caret + rest.length,
@@ -56,10 +56,7 @@ export function tagAtCaret(
   };
 }
 
-export interface TagCount {
-  tag: string;
-  count: number;
-}
+export type { TagCount };
 
 /** Every tag on `items` with how many carry it: most used first, then A–Z. */
 export function tagCounts(items: Iterable<InboxItem>): TagCount[] {

@@ -17,9 +17,11 @@ import {
   captureNote,
   captureSharedFile,
   captureVoice,
+  clearConfig,
   finishConnectFromRedirect,
   flushQueue,
   getHistory,
+  loadKnownTags,
   pendingCount,
   removeRecord,
   startConnect,
@@ -403,5 +405,76 @@ describe('capture history + delivery', () => {
     const record = captureNote('temporary');
     const history = await removeRecord(record.id);
     expect(history).toHaveLength(0);
+  });
+});
+
+describe('loadKnownTags', () => {
+  const TAG_NAMES_KEY = 'inbox-rs-capture:tag-names';
+  const config = {
+    userAddress: 'me@example.com',
+    token: 'tok',
+    href: 'https://storage.example.com/me',
+  };
+
+  /** A storage server holding one tagged note. */
+  function serve() {
+    const fetchMock = vi.fn(async (url: string) => {
+      const body = url.endsWith('/inbox/items/')
+        ? { items: { n1: { ETag: 'e1' } } }
+        : { id: 'n1', tags: ['garden'] };
+      return { ok: true, status: 200, json: async () => body };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads the tags in use from storage and remembers them', async () => {
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+    const fetchMock = serve();
+    const seen: string[][] = [];
+    await loadKnownTags((tags) => seen.push(tags.map((t) => t.tag)), config);
+    expect(seen.at(-1)).toEqual(['garden']);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://storage.example.com/me/inbox/items/',
+      'https://storage.example.com/me/inbox/items/n1',
+    ]);
+
+    // Next time: offered at once, and only the listing is asked for.
+    fetchMock.mockClear();
+    const again: string[][] = [];
+    await loadKnownTags((tags) => again.push(tags.map((t) => t.tag)), config);
+    expect(again[0]).toEqual(['garden']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing without a connection', async () => {
+    const fetchMock = serve();
+    const onTags = vi.fn();
+    await loadKnownTags(onTags, null);
+    expect(onTags).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('forgets the remembered tags with the connection', async () => {
+    serve();
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+    await loadKnownTags(() => {}, config);
+    expect(localStorage.getItem(TAG_NAMES_KEY)).toContain('garden');
+    clearConfig();
+    expect(localStorage.getItem(TAG_NAMES_KEY)).toBeNull();
+  });
+
+  it('does not put the names back when the read ends after a disconnect', async () => {
+    serve();
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+    const onTags = vi.fn();
+    const reading = loadKnownTags(onTags, config);
+    clearConfig();
+    await reading;
+    expect(localStorage.getItem(TAG_NAMES_KEY)).toBeNull();
+    expect(onTags).not.toHaveBeenCalled();
   });
 });

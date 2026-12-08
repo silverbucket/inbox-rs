@@ -42,7 +42,7 @@
   import EmailForm from './add-entry/EmailForm.svelte';
   import TodoForm from './add-entry/TodoForm.svelte';
   import TagEditor from './tags/TagEditor.svelte';
-  import { cleanTags, itemTags, splitTitleTags, withTags } from '../lib/tags';
+  import { cleanTags, itemTags, withTags } from '../lib/tags';
 
   let {
     type,
@@ -73,21 +73,12 @@
   } = $props();
 
   const isEdit = !!editItem;
-  // A todo title sent here from a quick-add brings its `#words` as tags,
-  // as it would have had it been added there. The form has a Tags row, so
-  // nothing typed in its own title field is read for tags.
-  // svelte-ignore state_referenced_locally
-  const prefill =
-    type === 'todo' && !isEdit
-      ? splitTitleTags(prefillTitle)
-      : { title: prefillTitle, tags: [] };
+  // The form has a Tags row, so nothing in a title is read for tags here:
+  // whoever opens the form with a typed title sends its `#words` along as
+  // `prefillTags` (and sends pasted text as it reads).
   // svelte-ignore state_referenced_locally
   let tags = $state(
-    cleanTags([
-      ...(editItem ? itemTags(editItem) : []),
-      ...prefillTags,
-      ...prefill.tags,
-    ]),
+    cleanTags([...(editItem ? itemTags(editItem) : []), ...prefillTags]),
   );
   let saving = $state(false);
   let error = $state('');
@@ -464,7 +455,7 @@
       {:else if type === 'todo'}
         <TodoForm
           {editItem}
-          prefillTitle={prefill.title}
+          {prefillTitle}
           bind:canSubmit={formCanSubmit}
           bind:buildItem={formBuildItem}
           bind:draftTitle

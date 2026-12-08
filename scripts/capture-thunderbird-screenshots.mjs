@@ -112,11 +112,9 @@ try {
   await page.locator('.status-card.connected').waitFor();
   await capture('thunderbird-connected.png');
   await page.goto(`${base}/src/popup/index.html`);
-  await page.locator('input').waitFor();
-  assert.equal(
-    await page.locator('input').inputValue(),
-    'Quarterly planning notes',
-  );
+  const subject = page.locator('input[placeholder="Subject"]');
+  await subject.waitFor();
+  assert.equal(await subject.inputValue(), 'Quarterly planning notes');
   await page.locator('textarea').fill('Follow up Monday');
   await page.addStyleTag({
     content:

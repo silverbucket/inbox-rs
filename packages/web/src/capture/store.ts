@@ -10,7 +10,9 @@ import {
   DirectRS,
   discoverStorage,
   extractTokenFromRedirect,
+  loadTagNames,
   type RSConfig,
+  type TagCount,
 } from '@inbox-rs/rs-module/runtime';
 import { buildDocumentItem } from '../lib/build-item';
 import {
@@ -48,6 +50,7 @@ export type CaptureRecord = {
 const CONFIG_KEY = 'inbox-rs-capture:config';
 const PENDING_AUTH_KEY = 'inbox-rs-capture:pending-auth';
 const HISTORY_KEY = 'inbox-rs-capture:history';
+const TAG_NAMES_KEY = 'inbox-rs-capture:tag-names';
 
 // ---------------------------------------------------------------------------
 // remoteStorage connection (unchanged from the original capture flow)
@@ -59,6 +62,43 @@ export function getConfig(): RSConfig | null {
 
 export function clearConfig(): void {
   localStorage.removeItem(CONFIG_KEY);
+  // The tag names remembered for suggestions belong to that account.
+  localStorage.removeItem(TAG_NAMES_KEY);
+}
+
+/**
+ * The tags already in use, to suggest while a `#word` is typed. This app
+ * keeps no items, so they are read from storage: `onTags` gets what was
+ * remembered from last time at once, then what the server has now. Without
+ * a connection (or a network) it is simply never called.
+ */
+export function loadKnownTags(
+  onTags: (tags: TagCount[]) => void,
+  config: RSConfig | null = getConfig(),
+): Promise<void> {
+  if (!config?.href || !config.token) return Promise.resolve();
+  const { href } = config;
+  // A read still under way when the user disconnects must not put the
+  // names back, on the device or on screen.
+  const connected = () => getConfig()?.href === href;
+  return loadTagNames(
+    new DirectRS(config),
+    href,
+    {
+      read: async () => readJson(TAG_NAMES_KEY),
+      write: async (cache) => {
+        if (!connected()) return;
+        try {
+          localStorage.setItem(TAG_NAMES_KEY, JSON.stringify(cache));
+        } catch {
+          // Storage full: the names are read again next time.
+        }
+      },
+    },
+    (tags) => {
+      if (connected()) onTags(tags);
+    },
+  );
 }
 
 export async function startConnect(userAddress: string): Promise<void> {

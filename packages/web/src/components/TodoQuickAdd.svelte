@@ -32,6 +32,7 @@
   import { applyPlan, type Plan, planLabel } from '../lib/plan';
   import { splitTitleTags, withTags } from '../lib/tags';
   import TagChips from './tags/TagChips.svelte';
+  import { allTags } from '../lib/tag-actions';
   import TagSuggest from './tags/TagSuggest.svelte';
   import { todayStart } from '../lib/now';
   import {
@@ -339,7 +340,7 @@
       }
     }}
   />
-  <TagSuggest input={quickInputEl} bind:value={quickTitle} />
+  <TagSuggest input={quickInputEl} bind:value={quickTitle} known={$allTags} />
   {#if !fixedCollectionId}
     <!-- One grid cell: the chip, plus a ✕ while it points at a collection.
          The composer keeps the last pick (see todo-destination.ts), so the

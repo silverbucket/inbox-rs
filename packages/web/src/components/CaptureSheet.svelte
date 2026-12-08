@@ -3,6 +3,8 @@
   import { autofocus } from '../lib/actions';
   import type { CaptureOptions } from '../lib/capture';
   import { detectCaptureKind, splitNoteTags } from '../lib/capture-detect';
+  import { allTags } from '../lib/tag-actions';
+  import TagSuggest from './tags/TagSuggest.svelte';
 
   let {
     oncapture,
@@ -21,6 +23,7 @@
 
   let value = $state('');
   let fileInputEl = $state<HTMLInputElement | null>(null);
+  let textEl = $state<HTMLTextAreaElement>();
   const canSave = $derived(!!value.trim());
 
   // `#words` typed in a one-line note become its tags; pasted text is
@@ -34,6 +37,9 @@
     const detected = detectCaptureKind(value);
     return detected.kind === 'note' ? splitNoteTags(detected.body).tags : [];
   });
+
+  // Tags are only read from a note typed on one line: suggest them only then.
+  const suggesting = $derived(!pasted && !/[\r\n]/.test(value.trim()));
 
   const shownTags = $derived([...new Set([...tags, ...typedTags])]);
 
@@ -66,6 +72,7 @@
   </header>
   <textarea
     use:autofocus
+    bind:this={textEl}
     bind:value
     placeholder="Paste a link, jot a note…"
     onpaste={() => (pasted = true)}
@@ -73,6 +80,8 @@
       if (e instanceof InputEvent && e.inputType === 'insertFromDrop') pasted = true;
     }}
   ></textarea>
+  <!-- The tags already in use, in a row above the keyboard. -->
+  <TagSuggest inline input={textEl} bind:value known={$allTags} enabled={suggesting} />
   {#if shownTags.length}
     <p class="tagged" role="status">Tagged {shownTags.map((t) => `#${t}`).join(' ')}</p>
   {/if}

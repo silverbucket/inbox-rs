@@ -37,6 +37,7 @@
   } from '../../lib/tags';
   import TagFilterBar from '../tags/TagFilterBar.svelte';
   import TagChips from '../tags/TagChips.svelte';
+  import { allTags } from '../../lib/tag-actions';
   import TagSuggest from '../tags/TagSuggest.svelte';
 
   let {
@@ -607,7 +608,7 @@
                 }
               }}
             />
-            <TagSuggest input={addInput} bind:value={addTitle} />
+            <TagSuggest input={addInput} bind:value={addTitle} known={$allTags} />
             {#if filter.tags.length}
               <p class="add-tags">Tagged <TagChips tags={filter.tags} active={filter.tags} /></p>
             {/if}

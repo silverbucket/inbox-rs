@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   cleanTags,
+  completeTagList,
   normalizeTag,
   parseTagList,
   splitTitleTags,
+  suggestForTagList,
 } from './tags.js';
 
 describe('normalizeTag', () => {
@@ -84,5 +86,67 @@ describe('parseTagList', () => {
   it('is empty for a blank field, and drops repeats', () => {
     expect(parseTagList('  ')).toEqual([]);
     expect(parseTagList('#a a A')).toEqual(['a']);
+  });
+});
+
+describe('names in scripts that write vowels as marks', () => {
+  // किताब: the vowel signs are combining marks, not letters.
+  const book = '\u0915\u093f\u0924\u093e\u092c';
+
+  it('keeps the marks in a tag name', () => {
+    expect(normalizeTag(book)).toBe(book);
+    expect(parseTagList(`${book}, garden`)).toEqual([book, 'garden']);
+  });
+
+  it('reads the whole word as a title tag', () => {
+    expect(splitTitleTags(`Read #${book}`)).toEqual({
+      title: 'Read',
+      tags: [book],
+    });
+  });
+});
+
+describe('suggestForTagList', () => {
+  const known = [
+    { tag: 'garden', count: 5 },
+    { tag: 'buy', count: 3 },
+    { tag: 'games', count: 2 },
+    { tag: 'weekend', count: 1 },
+  ];
+  const names = (text: string, limit?: number) =>
+    suggestForTagList(text, known, limit).map((t) => t.tag);
+
+  it('offers the most used tags before anything is typed', () => {
+    expect(names('')).toEqual(['garden', 'buy', 'games', 'weekend']);
+    expect(names('', 2)).toEqual(['garden', 'buy']);
+  });
+
+  it('narrows to the tags that start with the name being typed', () => {
+    expect(names('ga')).toEqual(['garden', 'games']);
+    expect(names('#GA')).toEqual(['garden', 'games']);
+    expect(names('buy, we')).toEqual(['weekend']);
+  });
+
+  it('does not offer a tag the field already has', () => {
+    expect(names('garden ')).toEqual(['buy', 'games', 'weekend']);
+    expect(names('#garden, g')).toEqual(['games']);
+  });
+
+  it('offers nothing once the name typed is a tag in full', () => {
+    expect(names('buy')).toEqual([]);
+  });
+
+  it('offers nothing for a name no tag can have', () => {
+    expect(names('!!')).toEqual([]);
+    expect(names('zz')).toEqual([]);
+  });
+});
+
+describe('completeTagList', () => {
+  it('replaces the name being typed and leaves room for the next', () => {
+    expect(completeTagList('ga', 'garden')).toBe('garden ');
+    expect(completeTagList('buy, #ga', 'garden')).toBe('buy, garden ');
+    expect(completeTagList('buy ', 'garden')).toBe('buy garden ');
+    expect(completeTagList('', 'garden')).toBe('garden ');
   });
 });

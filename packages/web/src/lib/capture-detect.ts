@@ -32,6 +32,23 @@ export function splitNoteTags(body: string): { body: string; tags: string[] } {
   return tags.length ? { body: title, tags } : { body, tags: [] };
 }
 
+/**
+ * The `#words` typed in the caption of a file being captured, taken out of
+ * it as tags. Unlike a note, the file has a name of its own, so a caption
+ * that is nothing but tags leaves no title behind.
+ */
+export function splitCaptionTags(caption: string): {
+  title: string;
+  tags: string[];
+} {
+  // `splitTitleTags` keeps a title made only of tags whole; the stand-in
+  // word gives it something to keep, and is taken off again.
+  const { title, tags } = splitTitleTags(`. ${caption}`);
+  return tags.length
+    ? { title: title.slice(1).trim(), tags }
+    : { title: caption.trim(), tags: [] };
+}
+
 /** Return a normalized URL only when the complete value is a single bookmark URL. */
 export function bookmarkUrlFromText(text: string): string | null {
   if (/\s/.test(text)) return null; // multi-token => note

@@ -42,6 +42,20 @@ for (const entryKey of ['src/main.ts', 'src/capture/main.ts']) {
   for (const file of [...(entry.css ?? []), ...(entry.assets ?? [])]) {
     requireFile(file, entryKey);
   }
+  // The loader also loads the stylesheets of every chunk the entry imports
+  // statically (a component both shells use lives in such a chunk).
+  const seen = new Set();
+  const visit = (key) => {
+    const chunk = manifest[key];
+    if (!chunk || seen.has(key)) return;
+    seen.add(key);
+    requireFile(chunk.file, `${entryKey} (imports ${key})`);
+    for (const file of chunk.css ?? []) {
+      requireFile(file, `${entryKey} (imports ${key})`);
+    }
+    for (const next of chunk.imports ?? []) visit(next);
+  };
+  for (const key of entry.imports ?? []) visit(key);
 }
 
 if (errors.length > 0) {

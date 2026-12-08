@@ -29,7 +29,11 @@ describe('CaptureBar', () => {
   });
 
   function render(
-    extra: { onopentodo?: (title: string) => Promise<boolean> } = {},
+    extra: {
+      onopentodo?: (title: string, tags: string[]) => Promise<boolean>;
+      pasted?: boolean;
+      value?: string;
+    } = {},
   ) {
     component = mount(CaptureBar, {
       target: host,
@@ -59,6 +63,15 @@ describe('CaptureBar', () => {
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }),
     );
     flushSync();
+  }
+
+  /** Text arriving by paste: the paste event, then the browser's insert. */
+  function pasteText(value: string) {
+    const input = host.querySelector('.text-input') as HTMLInputElement;
+    const e = new Event('paste', { bubbles: true }) as ClipboardEvent;
+    Object.defineProperty(e, 'clipboardData', { value: { files: [] } });
+    input.dispatchEvent(e);
+    type(value);
   }
 
   function typeAndKey(value: string, init: KeyboardEventInit) {
@@ -164,11 +177,39 @@ describe('CaptureBar', () => {
     input.dispatchEvent(e);
     await Promise.resolve();
     flushSync();
-    expect(onopentodo).toHaveBeenCalledWith('buy milk');
+    expect(onopentodo).toHaveBeenCalledWith('buy milk', []);
     // Claimed, so the global handler doesn't open a second, empty todo editor.
     expect(e.defaultPrevented).toBe(true);
     expect(input.value).toBe('');
     expect(oncapture).not.toHaveBeenCalled();
+  });
+
+  it('sends a typed todo to the editor with its tags taken out', () => {
+    const onopentodo = vi.fn().mockResolvedValue(true);
+    render({ onopentodo });
+    typeAndKey('water the beds #garden', { ctrlKey: true, shiftKey: true });
+    expect(onopentodo).toHaveBeenCalledWith('water the beds', ['garden']);
+  });
+
+  it('sends a pasted todo to the editor as it reads', () => {
+    const onopentodo = vi.fn().mockResolvedValue(true);
+    render({ onopentodo });
+    pasteText('Loving the new #svelte release');
+    key({ ctrlKey: true, shiftKey: true });
+    expect(onopentodo).toHaveBeenCalledWith(
+      'Loving the new #svelte release',
+      [],
+    );
+  });
+
+  it('still knows a draft was pasted after the bar is mounted again', () => {
+    // The Inbox keeps the draft across a page change, and with it whether
+    // it was pasted.
+    render({ value: 'Loving the new #svelte release', pasted: true });
+    key({});
+    expect(oncapture).toHaveBeenCalledWith('Loving the new #svelte release', {
+      readTags: false,
+    });
   });
 
   it('keeps the draft when the todo editor cannot open', async () => {
@@ -287,7 +328,7 @@ describe('CaptureBar', () => {
     const file = new File(['x'], 'photo.png', { type: 'image/png' });
     dropFiles([file]);
     typeAndKey('a nice sunset', {});
-    expect(onfilecapture).toHaveBeenCalledWith(file, 'a nice sunset');
+    expect(onfilecapture).toHaveBeenCalledWith(file, 'a nice sunset', []);
     // The chip and text clear after confirming.
     expect(host.querySelector('.chip')).toBeNull();
     expect((host.querySelector('.text-input') as HTMLInputElement).value).toBe(
@@ -295,6 +336,44 @@ describe('CaptureBar', () => {
     );
     // A staged file must not also fire a text capture.
     expect(oncapture).not.toHaveBeenCalled();
+  });
+
+  it("reads the #words typed in a staged file's caption as its tags", () => {
+    render();
+    const file = new File(['x'], 'photo.png', { type: 'image/png' });
+    dropFiles([file]);
+    type('the new bed #garden #Spring');
+    // Said before Enter, as for a note.
+    expect(host.querySelector('.hint')?.textContent).toContain(
+      'Save image, tagged #garden #spring',
+    );
+    key({});
+    expect(onfilecapture).toHaveBeenCalledWith(file, 'the new bed', [
+      'garden',
+      'spring',
+    ]);
+  });
+
+  it('takes a caption of nothing but tags as tags: the file has its own name', () => {
+    render();
+    const file = new File(['x'], 'photo.png', { type: 'image/png' });
+    dropFiles([file]);
+    typeAndKey('#garden', {});
+    expect(onfilecapture).toHaveBeenCalledWith(file, '', ['garden']);
+  });
+
+  it('leaves the #words of a pasted caption alone', () => {
+    render();
+    const file = new File(['x'], 'photo.png', { type: 'image/png' });
+    dropFiles([file]);
+    pasteText('seen at #chelsea today');
+    expect(host.querySelector('.hint')?.textContent).not.toContain('tagged');
+    key({});
+    expect(onfilecapture).toHaveBeenCalledWith(
+      file,
+      'seen at #chelsea today',
+      [],
+    );
   });
 
   it('Escape discards a staged file without capturing', () => {
@@ -339,7 +418,7 @@ describe('CaptureBar', () => {
     expect(host.querySelector('.chip-name')?.textContent).toBe('clip.png');
     // Enter now confirms the image, using the pre-existing text as the caption.
     key({});
-    expect(onfilecapture).toHaveBeenCalledWith(file, 'existing text');
+    expect(onfilecapture).toHaveBeenCalledWith(file, 'existing text', []);
     expect(oncapture).not.toHaveBeenCalled();
   });
 

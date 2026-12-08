@@ -36,6 +36,7 @@
     matchesTagFilter,
     NO_TAG_FILTER,
     pruneFilter,
+    splitTitleTags,
     type TagFilter,
     toggleTag,
   } from '../lib/tags';
@@ -221,6 +222,15 @@
     addingType = 'note';
   }
 
+  // The quick-add's "open in the editor": the title's `#words` go along as
+  // tags, as they would have had the todo been added there.
+  function openTodoForm(title: string) {
+    const typed = splitTitleTags(title);
+    prefillTitle = typed.title;
+    prefillTags = [...filter.tags, ...typed.tags];
+    addingType = 'todo';
+  }
+
   function closeAddForm() {
     addingType = null;
     prefillTitle = '';
@@ -237,10 +247,17 @@
 
   // Drop/paste onto the bar: store the file directly into this collection,
   // with the same Undo as a text capture.
-  async function handleFileCaptureDirect(file: File, caption = '') {
+  async function handleFileCaptureDirect(
+    file: File,
+    caption = '',
+    tags: readonly string[] = [],
+  ) {
     let res: Awaited<ReturnType<typeof captureFile>>;
     try {
-      res = await captureFile(file, caption, collection.id, filter.tags);
+      res = await captureFile(file, caption, collection.id, [
+        ...filter.tags,
+        ...tags,
+      ]);
     } catch (error) {
       console.error('Failed to capture file into collection', error);
       showToast("Couldn't save — this collection is no longer available.");
@@ -635,7 +652,7 @@
           compact
           fixedCollectionId={collection.id}
           tags={filter.tags}
-          onopenmodal={(t) => { prefillTitle = t; prefillTags = [...filter.tags]; addingType = 'todo'; }}
+          onopenmodal={openTodoForm}
         />
 
         {#if dueTodos.length > 0}

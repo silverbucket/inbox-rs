@@ -36,7 +36,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import { modLabel } from './lib/platform';
   import type { Plan } from './lib/plan';
-  import { NO_TAG_FILTER, type TagFilter } from './lib/tags';
+  import { NO_TAG_FILTER, splitTitleTags, type TagFilter } from './lib/tags';
 
   type LazyComponent = Component<Record<string, unknown>>;
   // Svelte 5 components are functions, not classes — InstanceType<> doesn't
@@ -85,6 +85,7 @@
   /** Soft plan carried from the Todos quick-add into the full editor. */
   let todoPrefillPlan = $state<Plan | null>(null);
   let inboxQuickDraft = $state('');
+  let inboxDraftPasted = $state(false);
   let todoQuickDraft = $state('');
   let prefillFile = $state<File | undefined>(undefined);
   let isTouch = $state(
@@ -562,8 +563,15 @@
   // Drop/paste onto the bar or inbox feed: store the file directly (no form),
   // mirroring the text quick-capture Undo. `deleteItem` removes the file and
   // thumbnail bytes too, so Undo leaves nothing orphaned.
-  async function handleFileCapture(file: File, caption = '') {
-    const res = await captureFile(file, caption, undefined, filterTags('inbox'));
+  async function handleFileCapture(
+    file: File,
+    caption = '',
+    tags: readonly string[] = [],
+  ) {
+    const res = await captureFile(file, caption, undefined, [
+      ...filterTags('inbox'),
+      ...tags,
+    ]);
     if (!res) return;
     const label =
       res.item.type === 'image'
@@ -665,8 +673,11 @@
     preselectedCollectionId = collectionId;
     prefillFile = undefined;
     captureSheetOpen = false;
-    notePrefillTitle = prefillTitle;
-    prefillTags = filterTags('todos');
+    // A title sent here from the quick-add brings its `#words` as tags, as
+    // it would have had it been added there.
+    const typed = splitTitleTags(prefillTitle);
+    notePrefillTitle = typed.title;
+    prefillTags = [...filterTags('todos'), ...typed.tags];
     activeModal = 'todo';
     void loadAddEntryModal();
   }
@@ -856,13 +867,14 @@
             <CaptureBar
               focusOnMount
               bind:value={inboxQuickDraft}
+              bind:pasted={inboxDraftPasted}
               oncapture={handleQuickCapture}
               onopeneditor={(text, tags) => handleOpenEditor(text, 'note', tags)}
               onfile={handleFile}
               onfilecapture={handleFileCapture}
               onextrafiles={notifyExtraFiles}
               onrecord={handleRecord}
-              onopentodo={(title) => handleOpenEditor(title, 'todo')}
+              onopentodo={(title, tags) => handleOpenEditor(title, 'todo', tags)}
               tags={filterTags('inbox')}
             />
           {/if}

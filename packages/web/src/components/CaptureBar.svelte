@@ -2,8 +2,14 @@
 <script lang="ts">
   import { autofocusIf } from '../lib/actions';
   import type { CaptureOptions } from '../lib/capture';
-  import { detectCaptureKind, splitNoteTags } from '../lib/capture-detect';
+  import {
+    detectCaptureKind,
+    splitCaptionTags,
+    splitNoteTags,
+  } from '../lib/capture-detect';
   import { modLabel } from '../lib/platform';
+  import { allTags } from '../lib/tag-actions';
+  import { splitTitleTags } from '../lib/tags';
   import TagChips from './tags/TagChips.svelte';
   import TagSuggest from './tags/TagSuggest.svelte';
 
@@ -17,6 +23,7 @@
     onopentodo,
     focusOnMount = false,
     value = $bindable(''),
+    pasted = $bindable(false),
     tags = [],
   }: {
     /** Tags every capture made here gets: the ones the list below is
@@ -32,21 +39,26 @@
     /** The ⊕ picker: opens the full add-entry form with the file pre-attached. */
     onfile: (file: File) => void;
     /** Drop/paste: store the staged file directly (chrome-less), with the
-        typed text as its caption. Enter confirms; the parent offers Undo. */
-    onfilecapture: (file: File, caption: string) => void;
+        typed text as its caption. Enter confirms; the parent offers Undo.
+        `#words` typed in the caption arrive as `tags`, taken out of it. */
+    onfilecapture: (file: File, caption: string, tags: string[]) => void;
     /** Fired when a drop carried more than one file — only the first is
         captured; the parent surfaces "ignored the rest". */
     onextrafiles?: (ignored: number) => void;
     onrecord: () => void;
     /** ⌘/Ctrl-Shift-Enter on typed text: open the todo editor with it, as
         ⌘↵ does for the card editor. Without it (or on an empty bar) the key
-        bubbles to the global Add-todo shortcut, which opens an empty one. */
-    onopentodo?: (title: string) => Promise<boolean>;
+        bubbles to the global Add-todo shortcut, which opens an empty one.
+        `#words` typed in the title arrive as `tags`, taken out of it. */
+    onopentodo?: (title: string, tags: string[]) => Promise<boolean>;
     /** Focus the input on mount (the inbox does; the collection view doesn't,
         to avoid stealing focus when a collection is expanded). */
     focusOnMount?: boolean;
     /** Hoisted on the Inbox page so navigation does not discard a draft. */
     value?: string;
+    /** Whether any of the draft was pasted or dropped in. Hoisted with the
+        draft: text that was pasted is still pasted after a page change. */
+    pasted?: boolean;
   } = $props();
 
   let focused = $state(false);
@@ -69,18 +81,23 @@
   // or dropped in is content: a sentence or a tweet has hashtags of its own,
   // so once any arrives the capture is stored exactly as it reads. Emptying
   // the bar starts over.
-  let pasted = $state(false);
   $effect(() => {
     if (!value) pasted = false;
   });
-  const readTags = $derived(!pasted && !pendingFile);
-  const typedTags = $derived(
-    readTags && detected.kind === 'note' ? splitNoteTags(detected.body).tags : [],
+  const readTags = $derived(!pasted);
+  // A staged file's caption is read the same way as a note.
+  const caption = $derived(
+    readTags ? splitCaptionTags(value) : { title: value.trim(), tags: [] },
   );
+  const typedTags = $derived.by(() => {
+    if (!readTags) return [];
+    if (pendingFile) return caption.tags;
+    return detected.kind === 'note' ? splitNoteTags(detected.body).tags : [];
+  });
 
   function confirmPending() {
     if (!pendingFile) return;
-    onfilecapture(pendingFile, value.trim());
+    onfilecapture(pendingFile, caption.title, caption.tags);
     pendingFile = null;
     value = '';
   }
@@ -110,8 +127,11 @@
         if (!onopentodo || !value.trim()) return;
         e.preventDefault();
         const draft = value;
+        const typed = readTags
+          ? splitTitleTags(draft)
+          : { title: draft.trim(), tags: [] };
         openingTodo = true;
-        void onopentodo(draft.trim())
+        void onopentodo(typed.title, typed.tags)
           .then((opened) => {
             if (opened && value === draft) value = '';
           })
@@ -244,7 +264,7 @@
     />
     {#if readTags}
       <!-- Suggests the tags already in use while a #word is typed. -->
-      <TagSuggest input={textInputEl ?? undefined} bind:value />
+      <TagSuggest input={textInputEl ?? undefined} bind:value known={$allTags} />
     {/if}
     <button
       class="icon mic"
@@ -273,7 +293,7 @@
       {#if pendingFile || (focused && value.trim())}<span class="sep">·</span>{/if}
     {/if}
     {#if pendingFile}
-      <span>↵ Save {pendingIsImage ? 'image' : 'file'}</span>
+      <span>↵ Save {pendingIsImage ? 'image' : 'file'}{#if typedTags.length}, tagged {typedTags.map((t) => `#${t}`).join(' ')}{/if}</span>
       <span class="sep">·</span>
       <span>⎋ Discard</span>
     {:else if focused && value.trim()}

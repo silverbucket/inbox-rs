@@ -1,4 +1,8 @@
-import { createConfigStore, type RSConfig } from '@inbox-rs/rs-module/runtime';
+import {
+  createConfigStore,
+  type RSConfig,
+  TAG_NAMES_STORAGE_KEY,
+} from '@inbox-rs/rs-module/runtime';
 import browser from 'webextension-polyfill';
 
 export type { RSConfig };
@@ -15,4 +19,6 @@ export async function saveConfig(config: RSConfig): Promise<void> {
 
 export async function clearConfig(): Promise<void> {
   await store.clear();
+  // The tag names remembered for suggestions belong to that account.
+  await browser.storage.local.remove(TAG_NAMES_STORAGE_KEY);
 }

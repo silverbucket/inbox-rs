@@ -100,6 +100,31 @@
     return entry;
   }
 
+  /**
+   * The stylesheets an entry needs: those of every chunk it imports
+   * statically, then its own. A component both shells use is built into a
+   * shared chunk, and its styles go there with it, not into either entry's
+   * stylesheet. The entry's own come last so its rules win a tie.
+   */
+  function stylesFor(manifest, entry) {
+    const files = [];
+    const seen = new Set();
+    const visit = (chunk) => {
+      if (!chunk || typeof chunk !== 'object' || seen.has(chunk)) return;
+      seen.add(chunk);
+      if (Array.isArray(chunk.imports)) {
+        for (const key of chunk.imports) visit(manifest[key]);
+      }
+      if (Array.isArray(chunk.css)) {
+        for (const file of chunk.css) {
+          if (!files.includes(file)) files.push(file);
+        }
+      }
+    };
+    visit(entry);
+    return files;
+  }
+
   function assetUrl(file) {
     if (
       typeof file !== 'string' ||
@@ -153,7 +178,7 @@
   async function loadManifest(manifest) {
     const entry = entryFrom(manifest);
     const entryUrl = assetUrl(entry.file);
-    const styles = await loadStyles(entry.css);
+    const styles = await loadStyles(stylesFor(manifest, entry));
     try {
       await import(entryUrl);
     } catch (error) {

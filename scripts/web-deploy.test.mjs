@@ -165,6 +165,40 @@ describe('web deployment safety', () => {
     ).toThrow();
   });
 
+  it('checks the stylesheets of chunks an entry imports, as the loader loads them', () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'inbox-rs-shared-css-'));
+    write(
+      join(fixture, 'index.html'),
+      '<div id="app"></div><script src="/app-loader.js"></script>',
+    );
+    write(
+      join(fixture, 'capture/index.html'),
+      '<div id="capture-app"></div><script src="/app-loader.js"></script>',
+    );
+    write(join(fixture, 'app-loader.js'), '/* stable */');
+    write(join(fixture, 'sw.js'), '/* worker */');
+    write(join(fixture, 'assets/main.js'), '/* main */');
+    write(join(fixture, 'assets/capture.js'), '/* capture */');
+    write(join(fixture, 'assets/shared.js'), '/* shared */');
+    write(
+      join(fixture, 'asset-manifest.json'),
+      JSON.stringify({
+        'src/main.ts': { file: 'assets/main.js', isEntry: true },
+        'src/capture/main.ts': {
+          file: 'assets/capture.js',
+          isEntry: true,
+          imports: ['_shared.js'],
+        },
+        '_shared.js': { file: 'assets/shared.js', css: ['assets/shared.css'] },
+      }),
+    );
+    const check = () =>
+      run('node', [join(scriptsDir, 'check-web-deploy.mjs'), fixture], fixture);
+    expect(check).toThrow();
+    write(join(fixture, 'assets/shared.css'), '/* shared styles */');
+    expect(check()).toContain('internally consistent');
+  });
+
   it('accepts a complete stable-loader deployment', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'inbox-rs-valid-deploy-'));
     write(

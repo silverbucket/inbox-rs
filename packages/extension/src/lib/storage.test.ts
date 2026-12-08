@@ -98,6 +98,12 @@ describe('storage wrapper', () => {
       expect(mockRemove).toHaveBeenCalledWith('inbox-rs-config');
     });
 
+    it('forgets the tag names remembered for that account', async () => {
+      await clearConfig();
+
+      expect(mockRemove).toHaveBeenCalledWith('inbox-rs-tag-names');
+    });
+
     it('makes getConfig return null afterwards', async () => {
       const store = new Map<string, unknown>([
         ['inbox-rs-config', sampleConfig],

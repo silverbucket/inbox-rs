@@ -15,6 +15,7 @@
     formatDuration,
     getConfig,
     getHistory,
+    loadKnownTags,
     pendingCount,
     removeRecord,
     startConnect,
@@ -37,6 +38,8 @@
     type Mode,
   } from './theme';
   import StagingBadge from '../components/StagingBadge.svelte';
+  import TagSuggest from '../components/tags/TagSuggest.svelte';
+  import type { TagCount } from '../lib/tags';
 
   // File Handling API ("Open with Inbox RS" on desktop Chromium).
   type LaunchQueue = {
@@ -64,6 +67,12 @@
     if (!captureText) foreignText = false;
   });
   let textField = $state<HTMLTextAreaElement | null>(null);
+  // The tags already in use, suggested while a `#word` is typed. Only a
+  // note typed on one line is read for tags, so only then are they offered.
+  let knownTags = $state<TagCount[]>([]);
+  const suggestingTags = $derived(
+    mode === 'note' && !foreignText && !/[\r\n]/.test(captureText.trim()),
+  );
   let history = $state<CaptureRecord[]>([]);
   let status = $state('');
   let syncing = $state(false);
@@ -120,6 +129,7 @@
     history = getHistory();
     isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
     status = idleStatus();
+    void loadKnownTags((tags) => (knownTags = tags), config);
     // Files from a POST share (stashed by the service worker) are offered
     // for saving; existing captures sync regardless, and a pickup failure
     // must outlive that sync's status line.
@@ -395,6 +405,7 @@
   }
   function disconnect() {
     clearConfig();
+    knownTags = [];
     connectedAddress = '';
     status = 'Disconnected';
   }
@@ -622,6 +633,15 @@
         aria-label="Capture text"
       ></textarea>
       <button class="paste" type="button" onclick={pasteFromClipboard}>Paste</button>
+    </div>
+    <div class="tag-offers">
+      <TagSuggest
+        inline
+        input={textField ?? undefined}
+        bind:value={captureText}
+        known={knownTags}
+        enabled={suggestingTags}
+      />
     </div>
 
     <button class="send" type="button" onclick={send} disabled={!canSend}>
@@ -926,6 +946,16 @@
     gap: 1rem;
     padding: 1.5rem;
     min-height: 0;
+  }
+  /* The shared suggestion row, in this app's colours. */
+  .tag-offers {
+    --border: var(--line);
+    --text-muted: var(--ink-faint);
+    color: var(--ink-soft);
+  }
+  .tag-offers :global(.suggest.inline) {
+    padding-inline: 0;
+    border-top: none;
   }
   .attachment-composer {
     position: relative;

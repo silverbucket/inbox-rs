@@ -7,6 +7,9 @@
  * add form has a Tags row, and a title sent to it from a quick entry
  * arrives with its `#words` already there as tags.
  *
+ * A file dropped on the bar is captioned by what is typed beside it, and a
+ * `#word` typed there is a tag too.
+ *
  * Every step is checked on the server: that is where a tag has to end up.
  */
 
@@ -16,6 +19,10 @@ import { expect, test } from '../helpers/fixtures';
 import { seedRsSession } from '../helpers/pwa';
 
 const PLACEHOLDER = 'Paste a link, jot a note, or drop a file…';
+
+// 1×1 PNG.
+const PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 test('the capture bar reads typed #words as tags and leaves pasted text alone', async ({
   context,
@@ -177,5 +184,79 @@ test('the add form has a Tags row, and a quick entry brings its #words into it',
     'Water the beds': ['garden', 'outside'],
     'Plan the borders': ['garden', 'ideas'],
     'Prune the roses': ['garden'],
+  });
+});
+
+test('a dropped file takes the #words typed in its caption as tags', async ({
+  context,
+  freshRsUser,
+  freshRsToken,
+  webOrigin,
+}) => {
+  test.setTimeout(90_000);
+  await seedRsSession(context, freshRsUser, freshRsToken, {
+    clientOrigin: webOrigin,
+  });
+  const page = await context.newPage();
+  await page.goto(webOrigin);
+  await page.waitForLoadState('networkidle');
+  const capture = page.getByPlaceholder(PLACEHOLDER);
+  const hint = page.locator('.capture .hint');
+
+  await page.locator('.capture .bar').evaluate((bar, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'bed.png', { type: 'image/png' }));
+    bar.dispatchEvent(
+      new DragEvent('drop', {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      }),
+    );
+  }, PNG_B64);
+  const caption = page.getByPlaceholder('Add a caption…');
+  await expect(caption).toBeFocused();
+  await caption.pressSequentially('The new bed #garden #Spring');
+  // Said before Enter, as for a note.
+  await expect(hint).toContainText('Save image, tagged #garden #spring');
+  await caption.press('Enter');
+  await expect(capture).toHaveValue('');
+  const card = page.locator('article.card', { hasText: 'The new bed' });
+  await expect(card.locator('.tag')).toHaveText(['#garden', '#spring']);
+
+  // Text that was pasted is sent to the todo editor as it reads: its
+  // hashtags are its own, and nothing is put in the Tags row for them.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: webOrigin,
+  });
+  const pasted = 'Loving the new #svelte release';
+  await page.evaluate((text) => navigator.clipboard.writeText(text), pasted);
+  await capture.click();
+  await capture.press('ControlOrMeta+V');
+  await expect(capture).toHaveValue(pasted);
+  await capture.press('ControlOrMeta+Shift+Enter');
+  const todoForm = page.getByRole('dialog', { name: 'Add Todo' });
+  await expect(todoForm.getByPlaceholder('What needs to be done?')).toHaveValue(
+    pasted,
+  );
+  await expect(
+    todoForm.getByRole('button', { name: /^Remove tag/ }),
+  ).toHaveCount(0);
+  await todoForm.getByPlaceholder('What needs to be done?').press('Enter');
+  await expect(todoForm).toHaveCount(0);
+
+  const stored = () =>
+    getInboxItems(freshRsUser, freshRsToken).then((items) =>
+      Object.fromEntries(
+        items.map((i: InboxItem) => [
+          String(i.title),
+          { type: i.type, tags: i.tags ?? null },
+        ]),
+      ),
+    );
+  await expect.poll(stored, { timeout: 30_000 }).toEqual({
+    'The new bed': { type: 'image', tags: ['garden', 'spring'] },
+    [pasted]: { type: 'todo', tags: null },
   });
 });
