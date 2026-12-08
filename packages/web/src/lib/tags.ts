@@ -156,11 +156,19 @@ export function tagChoices(
   });
 }
 
-/** Drop tags the list no longer has, so a stale filter can't hide everything. */
+/**
+ * Drop what the list no longer has, so a stale filter can't hide
+ * everything: tags no item carries, and "No tag" once every item has one.
+ */
 export function pruneFilter(
   filter: TagFilter,
   items: readonly InboxItem[],
 ): TagFilter {
+  if (filter.untagged) {
+    return items.some((item) => itemTags(item).length === 0)
+      ? filter
+      : NO_TAG_FILTER;
+  }
   if (!filter.tags.length) return filter;
   const present = new Set(items.flatMap(itemTags));
   const tags = filter.tags.filter((tag) => present.has(tag));

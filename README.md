@@ -75,10 +75,13 @@ Type `#garden` in a todo's or a board card's title or in a note typed into
 the capture bar, or use the Tags row on an open card or in the add form;
 tags you already use are suggested as you type. Text you paste keeps its
 `#words` as text. The browser extension and the Thunderbird add-on have a
-Tags field too. A board can be
-narrowed to the cards carrying certain tags (click a tag on any card, or the
-chips above the columns), and `#garden` in search finds them anywhere.
-Settings › Tags renames, merges or removes a tag across every card.
+Tags field too. Any list can be narrowed to the cards carrying certain tags:
+a board, the Todos page in every view, a collection's grid and list, and the
+Inbox. Click a tag on any card, or the chips above the list; something added
+while a list is narrowed takes the active tags, so it stays in view. The
+filter belongs to the device you are on and is not synced. `#garden` in
+search finds tagged cards anywhere. Settings › Tags renames, merges or
+removes a tag across every card.
 
 **On a phone** — A bottom tab bar holds Inbox, Today, Plan and Collections
 around a central Capture button. Swipe a todo right to complete it, or left

@@ -33,7 +33,13 @@
     as = 'li',
     viewing = null,
     alignHandle = false,
+    activeTags = [],
+    ontagpick = undefined,
   }: {
+    /** Tags the list is filtered by, drawn as switched on. */
+    activeTags?: readonly string[];
+    /** Makes each tag a button that filters the list by it. */
+    ontagpick?: (tag: string) => void;
     /** Reserve the drag handle's space without one, so a non-draggable
         row (the Due band) lines up with draggable rows below it. */
     alignHandle?: boolean;
@@ -443,7 +449,7 @@
     {#if dayTag}
       <span class="day-tag" title="Continues from an earlier day">{dayTag}</span>
     {/if}
-    <TagChips tags={itemTags(todo)} />
+    <TagChips tags={itemTags(todo)} active={activeTags} onpick={ontagpick} />
     <span
       class="collection-pill"
       title={pillLabel}

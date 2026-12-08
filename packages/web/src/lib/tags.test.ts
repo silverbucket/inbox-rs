@@ -142,4 +142,15 @@ describe('tag filter', () => {
     const same = { tags: ['garden'], untagged: false };
     expect(pruneFilter(same, items)).toBe(same);
   });
+
+  it('forgets "No tag" once every item has a tag', () => {
+    const untagged = { tags: [], untagged: true };
+    expect(pruneFilter(untagged, items)).toBe(untagged);
+    expect(
+      pruneFilter(
+        untagged,
+        items.filter((i) => i.tags?.length),
+      ),
+    ).toBe(NO_TAG_FILTER);
+  });
 });

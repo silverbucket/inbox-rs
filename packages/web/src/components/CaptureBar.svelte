@@ -4,6 +4,7 @@
   import type { CaptureOptions } from '../lib/capture';
   import { detectCaptureKind, splitNoteTags } from '../lib/capture-detect';
   import { modLabel } from '../lib/platform';
+  import TagChips from './tags/TagChips.svelte';
   import TagSuggest from './tags/TagSuggest.svelte';
 
   let {
@@ -16,7 +17,12 @@
     onopentodo,
     focusOnMount = false,
     value = $bindable(''),
+    tags = [],
   }: {
+    /** Tags every capture made here gets: the ones the list below is
+        filtered by, so a new item doesn't vanish the moment it is made.
+        The bar says so. */
+    tags?: readonly string[];
     /** `options.readTags` is set when the text was typed, not pasted: only
         then are its `#words` tags. */
     oncapture: (raw: string, options?: CaptureOptions) => void;
@@ -262,6 +268,10 @@
   <!-- Always rendered with a fixed height so the hint appearing on focus
        never shifts the content below it. -->
   <div class="hint">
+    {#if tags.length}
+      <span class="hint-tags">Tagged <TagChips {tags} active={tags} /></span>
+      {#if pendingFile || (focused && value.trim())}<span class="sep">·</span>{/if}
+    {/if}
     {#if pendingFile}
       <span>↵ Save {pendingIsImage ? 'image' : 'file'}</span>
       <span class="sep">·</span>
@@ -358,4 +368,5 @@
     font-size: 0.78rem; color: var(--text-muted);
   }
   .hint .sep { opacity: 0.4; }
+  .hint-tags { display: inline-flex; align-items: center; gap: 0.35rem; }
 </style>

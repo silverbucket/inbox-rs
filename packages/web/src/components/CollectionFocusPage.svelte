@@ -14,6 +14,7 @@
   import BoardColumns from './boards/BoardColumns.svelte';
   import BoardSettingsSheet from './boards/BoardSettingsSheet.svelte';
   import CollectionListView from './boards/CollectionListView.svelte';
+  import { NO_TAG_FILTER, type TagFilter } from '../lib/tags';
 
   let { collectionId, onselect, onexit }: {
     collectionId: string;
@@ -28,6 +29,15 @@
   const group = $derived(
     collection?.groupId ? ($groups[collection.groupId] ?? null) : null,
   );
+
+  // One tag filter for the grid, the list and the board, so switching
+  // views keeps it. View state: never stored or synced, and a different
+  // collection starts unfiltered.
+  let tagFilter = $state<TagFilter>(NO_TAG_FILTER);
+  $effect(() => {
+    void collectionId;
+    tagFilter = NO_TAG_FILTER;
+  });
 
   let editing = $state(false);
   let panelEl = $state<HTMLElement>();
@@ -211,7 +221,7 @@
                 Board: {set.name}
               </button>
             </div>
-            <BoardColumns {set} items={ownItems} {lookupCollection} addTargets={[collection]} canAddColumns {onselect} />
+            <BoardColumns {set} items={ownItems} {lookupCollection} addTargets={[collection]} canAddColumns {onselect} bind:tagFilter />
             <p class="alt-note">
               {isTouchDevice ? 'Move a card with its ↔ button.' : 'Drag a card to another column to move it.'}
               {#if set.columns.some((c) => c.done)}Ticking a todo moves it to {set.columns.find((c) => c.done)?.name}.{/if}
@@ -220,7 +230,7 @@
         {:else if view === 'list'}
           <div class="alt-view">
             <h2 class="alt-title">{collection.name} <span class="alt-sub">{ownItems.length} {ownItems.length === 1 ? 'item' : 'items'}</span></h2>
-            <CollectionListView {collection} items={ownItems} {onselect} />
+            <CollectionListView {collection} items={ownItems} {onselect} bind:tagFilter />
           </div>
         {:else}
         <CollectionView
@@ -230,6 +240,7 @@
           {isTouchDevice}
           onedit={() => editing = true}
           ontoggle={onexit}
+          bind:tagFilter
         />
         {/if}
       </div>

@@ -20,15 +20,44 @@
   import DuplicateCompare from './DuplicateCompare.svelte';
   import InboxCard from './InboxCard.svelte';
   import TriagePanel from './TriagePanel.svelte';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    type TagFilter,
+    toggleTag,
+  } from '../lib/tags';
+  import TagFilterBar from './tags/TagFilterBar.svelte';
 
   let {
     onselect,
     onconnect,
+    tagFilter: picked = $bindable(NO_TAG_FILTER),
   }: {
     onselect: (item: InboxItem) => void;
     onconnect: () => void;
+    /** The tags the Inbox is narrowed to. Hoisted by App, which gives a new
+        capture the active tags. View state: never stored or synced. */
+    tagFilter?: TagFilter;
   } = $props();
-  const inboxItems = $derived($sortedItems);
+
+  // ── Tag filter ──────────────────────────────────────────────────────
+  // Narrows the cards to sort, and with them the age groups, the count and
+  // what Process inbox walks. A tag no inbox card carries any more stops
+  // filtering, for good.
+  const everyItem = $derived($sortedItems);
+  const filter = $derived(pruneFilter(picked, everyItem));
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(everyItem.some((i) => itemTags(i).length > 0));
+  const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
+  const inboxItems = $derived(
+    filtering ? everyItem.filter((i) => matchesTagFilter(i, filter)) : everyItem,
+  );
 
   // Age groups: what just arrived, the rest, and what has sat for months.
   const groups = $derived(groupInbox(inboxItems, $now));
@@ -38,7 +67,11 @@
   // Cards archived by adding them to a calendar. Collapsed by default,
   // mirroring the Todos page's "N completed" pattern — same mental model:
   // handled, out of the way, still reachable.
-  const archived = $derived($archivedItems);
+  const archived = $derived(
+    filtering
+      ? $archivedItems.filter((i) => matchesTagFilter(i, filter))
+      : $archivedItems,
+  );
   let archivedExpanded = $state(false);
 
   // Incremental rendering: mount cards in pages of PAGE as the user scrolls,
@@ -180,11 +213,11 @@
 
 <!-- While Process inbox is open it stays mounted even once the last card
      is handled, so its summary and Close button still show. -->
-{#if inboxItems.length === 0 && !triageQueue && $restoring}
+{#if everyItem.length === 0 && !triageQueue && $restoring}
   <!-- Local data or a stored session is still loading: show neither empty
        state yet, so a returning user doesn't flash first-run. -->
   <div class="inbox-zero" aria-busy="true"></div>
-{:else if inboxItems.length === 0 && !triageQueue && !$connected}
+{:else if everyItem.length === 0 && !triageQueue && !$connected}
   <!-- First run (or signed out): nothing has been "caught up" yet, so explain
        where the inbox lives instead of celebrating an empty one. -->
   <div class="inbox-zero first-run">
@@ -197,7 +230,7 @@
     <button class="connect-cta" type="button" onclick={onconnect}>Connect storage</button>
     <p class="zero-hint">Or start capturing now — it stays in this browser until you connect.</p>
   </div>
-{:else if inboxItems.length === 0 && !triageQueue}
+{:else if everyItem.length === 0 && !triageQueue}
   <div class="inbox-zero">
     <div class="zero-glow"></div>
     <div class="zero-icon">
@@ -213,6 +246,11 @@
     </p>
   </div>
 {:else}
+  {#if hasTags}
+    <div class="tag-filter-row">
+      <TagFilterBar items={everyItem} {filter} shown={inboxItems.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
+    </div>
+  {/if}
   {#if inboxItems.length > 0}
   <div class="status-bar">
     <span><span class="status-count">{inboxItems.length}</span> {inboxItems.length === 1 ? 'item' : 'items'} to sort</span>
@@ -244,7 +282,7 @@
           <div class="grid-wrap">
             <div class="grid">
               {#each g.shown as item (item.id)}
-                <InboxCard {item} {onselect} hints={hintsFor(item)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} />
+                <InboxCard {item} {onselect} hints={hintsFor(item)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} activeTags={filter.tags} ontagpick={pickTag} />
               {/each}
             </div>
           </div>
@@ -330,6 +368,10 @@
 {/if}
 
 <style>
+  .tag-filter-row {
+    margin-bottom: 0.75rem;
+  }
+
   .status-bar {
     display: flex;
     flex-wrap: wrap;

@@ -9,7 +9,10 @@
     onfile,
     onrecord,
     onclose,
+    tags = [],
   }: {
+    /** Tags every capture made here gets: the ones the Inbox is filtered by. */
+    tags?: readonly string[];
     oncapture: (raw: string, options?: CaptureOptions) => void;
     onfile: (file: File) => void;
     onrecord: () => void;
@@ -31,6 +34,8 @@
     const detected = detectCaptureKind(value);
     return detected.kind === 'note' ? splitNoteTags(detected.body).tags : [];
   });
+
+  const shownTags = $derived([...new Set([...tags, ...typedTags])]);
 
   function save() {
     if (!canSave) return;
@@ -68,8 +73,8 @@
       if (e instanceof InputEvent && e.inputType === 'insertFromDrop') pasted = true;
     }}
   ></textarea>
-  {#if typedTags.length}
-    <p class="tagged" role="status">Tagged {typedTags.map((t) => `#${t}`).join(' ')}</p>
+  {#if shownTags.length}
+    <p class="tagged" role="status">Tagged {shownTags.map((t) => `#${t}`).join(' ')}</p>
   {/if}
   <footer>
     <button class="attach" type="button" onclick={() => fileInputEl?.click()}>

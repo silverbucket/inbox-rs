@@ -9,7 +9,7 @@
     deleteItem,
     sortedGroups, moveCollectionToGroup,
     appConfig, updateConfig, reorderCollectionItems,
-    groups,
+    groups, spliceIntoOrder,
   } from '../lib/stores';
   import { makeTodo } from '../lib/item-utils';
   import {
@@ -30,6 +30,16 @@
   import { flip } from 'svelte/animate';
   import { type DndEvent, dragHandleZone } from 'svelte-dnd-action';
   import ReorderGrip from './ReorderGrip.svelte';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    type TagFilter,
+    toggleTag,
+  } from '../lib/tags';
+  import TagFilterBar from './tags/TagFilterBar.svelte';
   import {
     type CaptureOptions,
     captureDetected,
@@ -54,7 +64,11 @@
 
   let showActions = $state(false);
 
-  let { collection, expanded = false, onselect, onedit, ontoggle, onfocus, isTouchDevice = false, reorderable = false }: {
+  let { collection, expanded = false, onselect, onedit, ontoggle, onfocus, isTouchDevice = false, reorderable = false, tagFilter: picked = $bindable(NO_TAG_FILTER) }: {
+    /** The tags the body is narrowed to. Bind it to share one filter with
+        the collection's other views (focus mode); left alone, each
+        collection on the Collections page keeps its own. */
+    tagFilter?: TagFilter;
     collection: Collection;
     expanded?: boolean;
     onselect: (item: InboxItem) => void;
@@ -72,7 +86,23 @@
   // Collection body renders both todos (at the top, drag-sortable) and
   // reference items (the existing masonry grid below) so the page keeps all
   // data in context while the flat Todos page shows the cross-collection view.
-  const items = $derived($collectionItems[collection.id] ?? []);
+  const ownItems = $derived($collectionItems[collection.id] ?? []);
+
+  // ── Tag filter: this device's view of the collection, never stored ──
+  // It narrows everything in the body: todos, references, events and the
+  // archived section. The header keeps counting the whole collection.
+  // A tag that has left the collection stops filtering, for good.
+  const filter = $derived(pruneFilter(picked, ownItems));
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(ownItems.some((i) => itemTags(i).length > 0));
+  const items = $derived(
+    filtering ? ownItems.filter((i) => matchesTagFilter(i, filter)) : ownItems,
+  );
+  const pickTag = (tag: string) => (picked = toggleTag(filter, tag));
+
   const todoItems = $derived(filterTodos(items));
   const openTodos = $derived(filterOpenTodos(todoItems));
   // Due/overdue todos render as a pinned non-draggable band above the manual
@@ -110,6 +140,24 @@
   const referenceItems = $derived(allReferenceItems.filter((i) => !isEvent(i)));
   let pastExpanded = $state(false);
 
+  /** What the header counts: the whole collection, filtered or not. */
+  const totals = $derived.by(() => {
+    if (!filtering) {
+      return {
+        todos: openTodos.length,
+        events: upcomingEvents.length,
+        references: referenceItems.length,
+      };
+    }
+    const references = filterReferenceItems(ownItems);
+    return {
+      todos: filterOpenTodos(filterTodos(ownItems)).length,
+      events: references.filter((i) => isEvent(i) && !eventEnded(i, $todayStart))
+        .length,
+      references: references.filter((i) => !isEvent(i)).length,
+    };
+  });
+
   // Items moved to a calendar (todos and cards alike) — one combined
   // collapsed section; the calendar owns them until the entry is removed.
   const onCalendarItems = $derived(filterOnCalendarItems(items));
@@ -143,7 +191,12 @@
   async function handleCapture(raw: string, options: CaptureOptions = {}) {
     let res: Awaited<ReturnType<typeof captureDetected>>;
     try {
-      res = await captureDetected(raw, collection.id, options);
+      // Captured while filtering: it takes the active tags, so it stays
+      // in view.
+      res = await captureDetected(raw, collection.id, {
+        ...options,
+        tags: filter.tags,
+      });
     } catch (error) {
       // e.g. the collection was deleted from another device mid-capture.
       console.error('Failed to capture into collection', error);
@@ -160,10 +213,11 @@
     });
   }
 
+  // Anything added while filtering starts with the active tags.
   function handleOpenEditor(text: string, tags: string[] = []) {
     prefillFile = undefined;
     prefillTitle = text;
-    prefillTags = tags;
+    prefillTags = [...filter.tags, ...tags];
     addingType = 'note';
   }
 
@@ -176,6 +230,7 @@
 
   function handleCaptureFile(file: File) {
     prefillTitle = '';
+    prefillTags = [...filter.tags];
     prefillFile = file;
     addingType = file.type.startsWith('image/') ? 'image' : 'document';
   }
@@ -185,7 +240,7 @@
   async function handleFileCaptureDirect(file: File, caption = '') {
     let res: Awaited<ReturnType<typeof captureFile>>;
     try {
-      res = await captureFile(file, caption, collection.id);
+      res = await captureFile(file, caption, collection.id, filter.tags);
     } catch (error) {
       console.error('Failed to capture file into collection', error);
       showToast("Couldn't save — this collection is no longer available.");
@@ -209,6 +264,7 @@
 
   function handleRecord() {
     prefillTitle = '';
+    prefillTags = [...filter.tags];
     prefillFile = undefined;
     addingType = 'audio';
   }
@@ -295,10 +351,16 @@
     try {
       // Due-band todos lead the persisted order so they resume a sane manual
       // slot once their due date passes out of the band.
+      // While filtering, only some open todos are on screen: the new order
+      // goes into the slots those held, and the hidden ones keep theirs.
+      const allOpenIds = filterOpenTodos(filterTodos(ownItems)).map(t => t.id);
       const newItemIds = spliceOpenTodoOrder(
         collection.itemIds,
-        openTodos.map(t => t.id),
-        [...dueTodos.map(t => t.id), ...dndOpen.map(t => t.id)],
+        allOpenIds,
+        spliceIntoOrder(allOpenIds, [
+          ...dueTodos.map(t => t.id),
+          ...dndOpen.map(t => t.id),
+        ]),
       );
       await reorderCollectionItems(collection.id, newItemIds);
     } catch (error) {
@@ -316,7 +378,7 @@
   async function fileItemHere(itemId: string) {
     filingDragOver = false;
     draggingItemId.set(null);
-    if (!itemId || items.some(({ id }) => id === itemId)) return;
+    if (!itemId || ownItems.some(({ id }) => id === itemId)) return;
     const item = get(allItems)[itemId];
     if (item) await fileItem(item, collection);
   }
@@ -430,21 +492,21 @@
       {/if}
     </div>
     <div class="header-badges" id={`collection-counts-${collection.id}`}>
-      {#if openTodos.length > 0}
-        <span class="badge badge-todos" aria-label="{openTodos.length} open todos" title="{openTodos.length} open {openTodos.length === 1 ? 'todo' : 'todos'}">
-          {openTodos.length} {openTodos.length === 1 ? 'todo' : 'todos'}
+      {#if totals.todos > 0}
+        <span class="badge badge-todos" aria-label="{totals.todos} open todos" title="{totals.todos} open {totals.todos === 1 ? 'todo' : 'todos'}">
+          {totals.todos} {totals.todos === 1 ? 'todo' : 'todos'}
         </span>
       {/if}
-      {#if upcomingEvents.length > 0}
-        <span class="badge badge-ref" aria-label="{upcomingEvents.length} upcoming events" title="{upcomingEvents.length} upcoming {upcomingEvents.length === 1 ? 'event' : 'events'}">
-          {upcomingEvents.length} upcoming
+      {#if totals.events > 0}
+        <span class="badge badge-ref" aria-label="{totals.events} upcoming events" title="{totals.events} upcoming {totals.events === 1 ? 'event' : 'events'}">
+          {totals.events} upcoming
         </span>
       {/if}
-      {#if referenceItems.length > 0}
-        <span class="badge badge-ref" aria-label="{referenceItems.length} reference items" title="{referenceItems.length} reference items">
-          {referenceItems.length} {referenceItems.length === 1 ? 'reference' : 'references'}
+      {#if totals.references > 0}
+        <span class="badge badge-ref" aria-label="{totals.references} reference items" title="{totals.references} reference items">
+          {totals.references} {totals.references === 1 ? 'reference' : 'references'}
         </span>
-      {:else if openTodos.length === 0 && upcomingEvents.length === 0}
+      {:else if totals.todos === 0 && totals.events === 0}
         <span class="badge badge-ref" aria-label="0 reference items" title="0 reference items">0 references</span>
       {/if}
     </div>
@@ -558,6 +620,11 @@
         if (!t.closest('input, button, a, .reorder-handle')) e.stopPropagation();
       }}
     >
+      {#if hasTags}
+        <div class="tag-filter-row">
+          <TagFilterBar items={ownItems} {filter} shown={items.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
+        </div>
+      {/if}
       <section class="todos-section" aria-label="Todos in {collection.name}">
         <div class="section-header">
           <h4>Todos</h4>
@@ -567,7 +634,8 @@
         <TodoQuickAdd
           compact
           fixedCollectionId={collection.id}
-          onopenmodal={(t) => { prefillTitle = t; addingType = 'todo'; }}
+          tags={filter.tags}
+          onopenmodal={(t) => { prefillTitle = t; prefillTags = [...filter.tags]; addingType = 'todo'; }}
         />
 
         {#if dueTodos.length > 0}
@@ -575,7 +643,7 @@
             <div class="due-header">Due</div>
             <ul class="todo-list" role="list">
               {#each dueTodos as todo (todo.id)}
-                <TodoRow {todo} {collection} viewing={collection} {group} {onselect} alignHandle />
+                <TodoRow {todo} {collection} viewing={collection} {group} {onselect} alignHandle activeTags={filter.tags} ontagpick={pickTag} />
               {/each}
             </ul>
           </div>
@@ -602,12 +670,12 @@
           >
             {#each dndOpen as todo (todo.id)}
               <li animate:flip={{ duration: 200 }} in:reorderFade.fade={{ duration: 180 }} out:reorderFade.fade={{ duration: 120 }}>
-                <TodoRow as="div" {todo} {collection} viewing={collection} {group} reorderable {onselect} />
+                <TodoRow as="div" {todo} {collection} viewing={collection} {group} reorderable {onselect} activeTags={filter.tags} ontagpick={pickTag} />
               </li>
             {/each}
           </ul>
         {:else if dueTodos.length === 0 && completedTodos.length === 0}
-          <p class="section-empty">No todos yet.</p>
+          <p class="section-empty">{filtering ? 'No todos match.' : 'No todos yet.'}</p>
         {/if}
 
         {#if completedTodos.length > 0}
@@ -625,7 +693,7 @@
             <ul class="todo-list completed-list" role="list" transition:slide={{ duration: isTouchDevice ? 0 : 200 }}>
               {#each completedTodos as todo (todo.id)}
                 <div in:fade={{ duration: 150 }}>
-                  <TodoRow {todo} {collection} viewing={collection} {group} {onselect} />
+                  <TodoRow {todo} {collection} viewing={collection} {group} {onselect} activeTags={filter.tags} ontagpick={pickTag} />
                 </div>
               {/each}
             </ul>
@@ -656,13 +724,14 @@
           onfilecapture={handleFileCaptureDirect}
           onextrafiles={notifyExtraFiles}
           onrecord={handleRecord}
+          tags={filter.tags}
         />
 
         {#if referenceItems.length > 0}
           <div class="grid">
             {#each referenceItems as item (item.id)}
               <div class="grid-card-wrapper">
-                <InboxCard {item} {onselect} viewing={collection} />
+                <InboxCard {item} {onselect} viewing={collection} activeTags={filter.tags} ontagpick={pickTag} />
                 <div class="card-actions">
                   <button type="button" class="btn-card-action" onclick={() => makeTodo(item)} title="Move to todos" aria-label="Make todo">
                     <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -674,7 +743,7 @@
             {/each}
           </div>
         {:else}
-          <p class="section-empty">No references yet.</p>
+          <p class="section-empty">{filtering ? 'No references match.' : 'No references yet.'}</p>
         {/if}
       </section>
 
@@ -715,7 +784,7 @@
               {#if onCalendarTodos.length > 0}
                 <ul class="todo-list completed-list" role="list">
                   {#each onCalendarTodos as todo (todo.id)}
-                    <TodoRow {todo} readonly {collection} viewing={collection} {group} {onselect} />
+                    <TodoRow {todo} readonly {collection} viewing={collection} {group} {onselect} activeTags={filter.tags} ontagpick={pickTag} />
                   {/each}
                 </ul>
               {/if}
@@ -723,7 +792,7 @@
                 <div class="grid on-calendar-grid">
                   {#each onCalendarRefs as item (item.id)}
                     <div class="grid-card-wrapper">
-                      <InboxCard {item} {onselect} viewing={collection} />
+                      <InboxCard {item} {onselect} viewing={collection} activeTags={filter.tags} ontagpick={pickTag} />
                     </div>
                   {/each}
                 </div>
@@ -1174,6 +1243,10 @@
   /* Capture bar sits below the References header; give it room above the grid. */
   .references-section :global(.capture) {
     margin-bottom: 0.75rem;
+  }
+
+  .tag-filter-row {
+    margin-bottom: 0.9rem;
   }
 
   .section-empty {

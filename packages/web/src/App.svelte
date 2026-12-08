@@ -36,6 +36,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import { modLabel } from './lib/platform';
   import type { Plan } from './lib/plan';
+  import { NO_TAG_FILTER, type TagFilter } from './lib/tags';
 
   type LazyComponent = Component<Record<string, unknown>>;
   // Svelte 5 components are functions, not classes — InstanceType<> doesn't
@@ -74,6 +75,13 @@
   /** Tags the add form starts with (typed in the capture bar, or the ones
       the Todos page is filtered by). */
   let prefillTags = $state<string[]>([]);
+  // The tag filters of the Todos page and the Inbox: this device's view,
+  // never stored or synced. Held here so they last while you look at a card
+  // or another page, and so something added from outside the list (the
+  // capture bar, the phone's + button) can take the active tags and stay
+  // in view.
+  let todosTagFilter = $state<TagFilter>(NO_TAG_FILTER);
+  let inboxTagFilter = $state<TagFilter>(NO_TAG_FILTER);
   /** Soft plan carried from the Todos quick-add into the full editor. */
   let todoPrefillPlan = $state<Plan | null>(null);
   let inboxQuickDraft = $state('');
@@ -509,6 +517,15 @@
     }
   }
 
+  /**
+   * The tags the list on screen is filtered by, when what is being added
+   * will show up in that list: it starts with them, so it stays in view.
+   */
+  function filterTags(list: 'todos' | 'inbox'): string[] {
+    if (bodyPage !== list) return [];
+    return [...(list === 'todos' ? todosTagFilter : inboxTagFilter).tags];
+  }
+
   function openAdd(
     type: InboxItemType,
     collectionId: string | null | undefined = undefined,
@@ -516,7 +533,7 @@
     editingItem = undefined;
     preselectedCollectionId = collectionId;
     notePrefillTitle = '';
-    prefillTags = [];
+    prefillTags = collectionId ? [] : filterTags(type === 'todo' ? 'todos' : 'inbox');
     prefillFile = undefined;
     captureSheetOpen = false;
     activeModal = type;
@@ -524,7 +541,10 @@
   }
 
   async function handleQuickCapture(raw: string, options: CaptureOptions = {}) {
-    const res = await captureDetected(raw, undefined, options);
+    const res = await captureDetected(raw, undefined, {
+      ...options,
+      tags: filterTags('inbox'),
+    });
     if (!res) return;
     const label = res.item.type === 'bookmark' ? 'Saved bookmark' : 'Saved note';
     showToast(label, {
@@ -543,7 +563,7 @@
   // mirroring the text quick-capture Undo. `deleteItem` removes the file and
   // thumbnail bytes too, so Undo leaves nothing orphaned.
   async function handleFileCapture(file: File, caption = '') {
-    const res = await captureFile(file, caption);
+    const res = await captureFile(file, caption, undefined, filterTags('inbox'));
     if (!res) return;
     const label =
       res.item.type === 'image'
@@ -609,7 +629,7 @@
     captureSheetOpen = false;
     // The typed text becomes the title; the note editor focuses the body.
     notePrefillTitle = text;
-    prefillTags = tags;
+    prefillTags = [...filterTags(kind === 'todo' ? 'todos' : 'inbox'), ...tags];
     todoPrefillPlan = null;
     activeModal = kind;
     return true;
@@ -621,7 +641,7 @@
     editingItem = undefined;
     preselectedCollectionId = undefined;
     notePrefillTitle = '';
-    prefillTags = [];
+    prefillTags = filterTags('inbox');
     prefillFile = file;
     captureSheetOpen = false;
     activeModal = file.type.startsWith('image/') ? 'image' : 'document';
@@ -646,7 +666,7 @@
     prefillFile = undefined;
     captureSheetOpen = false;
     notePrefillTitle = prefillTitle;
-    prefillTags = [];
+    prefillTags = filterTags('todos');
     activeModal = 'todo';
     void loadAddEntryModal();
   }
@@ -660,7 +680,7 @@
     prefillFile = undefined;
     captureSheetOpen = false;
     notePrefillTitle = '';
-    prefillTags = [];
+    prefillTags = filterTags('todos');
     activeModal = 'todo';
     void loadAddEntryModal();
   }
@@ -843,11 +863,12 @@
               onextrafiles={notifyExtraFiles}
               onrecord={handleRecord}
               onopentodo={(title) => handleOpenEditor(title, 'todo')}
+              tags={filterTags('inbox')}
             />
           {/if}
         </div>
         {#if isTouch}
-          <InboxGrid onselect={openView} onconnect={openConnectMenu} />
+          <InboxGrid bind:tagFilter={inboxTagFilter} onselect={openView} onconnect={openConnectMenu} />
         {:else}
           <!-- Desktop: dropping a file anywhere on the feed captures it
                directly (the bar handles its own drops separately). -->
@@ -870,12 +891,12 @@
               handleFeedDrop(e);
             }}
           >
-            <InboxGrid onselect={openView} onconnect={openConnectMenu} />
+            <InboxGrid bind:tagFilter={inboxTagFilter} onselect={openView} onconnect={openConnectMenu} />
           </div>
         {/if}
       {:else if bodyPage === 'todos'}
         {#if TodosPageComponent}
-          <TodosPageComponent bind:quickDraft={todoQuickDraft} onselect={openView} onaddtodo={openAddTodo} onaddtodoincollection={openAddTodoInCollection} />
+          <TodosPageComponent bind:quickDraft={todoQuickDraft} bind:tagFilter={todosTagFilter} onselect={openView} onaddtodo={openAddTodo} onaddtodoincollection={openAddTodoInCollection} />
         {/if}
       {:else if bodyPage === 'search'}
         {#if SearchPageComponent}
@@ -986,6 +1007,7 @@
     onfile={handleFile}
     onrecord={handleRecord}
     onclose={() => (captureSheetOpen = false)}
+    tags={filterTags('inbox')}
   />
 {/if}
 <SettingsModal bind:open={settingsOpen} initialSection={settingsInitialSection}/>

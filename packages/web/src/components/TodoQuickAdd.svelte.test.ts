@@ -250,6 +250,21 @@ describe('TodoQuickAdd', () => {
     expect(input().value).toBe('');
   });
 
+  it('gives a new todo the tags the list is filtered by, and says so', async () => {
+    render({ tags: ['garden'] });
+    expect(hintText()).toContain('Tagged #garden');
+    type('buy seeds #Weekend');
+    submit();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(storeItem).toHaveBeenCalledOnce();
+    });
+    expect(storeItem.mock.calls[0][0]).toMatchObject({
+      title: 'buy seeds',
+      tags: ['garden', 'weekend'],
+    });
+  });
+
   // Open the "When?" sheet and pick a soft plan ("Next week") by its label.
   function pickPlan(label: string) {
     (host.querySelector('button.quick-add__when') as HTMLButtonElement).click();

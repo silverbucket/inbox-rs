@@ -35,7 +35,7 @@
     type TagFilter,
     toggleTag,
   } from '../../lib/tags';
-  import BoardTagFilter from '../tags/BoardTagFilter.svelte';
+  import TagFilterBar from '../tags/TagFilterBar.svelte';
   import TagChips from '../tags/TagChips.svelte';
   import TagSuggest from '../tags/TagSuggest.svelte';
 
@@ -47,6 +47,7 @@
     showCollection = false,
     canAddColumns = false,
     onselect,
+    tagFilter: picked = $bindable(NO_TAG_FILTER),
   }: {
     set: ColumnSet;
     /** Items on this board, in display order. */
@@ -59,13 +60,15 @@
     /** Offer "Add column" (it edits the shared set). */
     canAddColumns?: boolean;
     onselect: (item: InboxItem) => void;
+    /** The tags the board is narrowed to. Bind it to share one filter with
+        the collection's other views; left alone, the board keeps its own. */
+    tagFilter?: TagFilter;
   } = $props();
 
   const LIMIT = 30;
   const DRAG_TYPE = 'application/x-inbox-rs-board-item';
 
   // ── Tag filter: this device's view of the board, never stored ──
-  let picked = $state<TagFilter>(NO_TAG_FILTER);
   // A tag that has left the board (renamed, removed from its last card)
   // stops filtering, instead of hiding every card behind a chip that is gone.
   const filter = $derived(pruneFilter(picked, items));
@@ -368,7 +371,7 @@
 
 <div class="board-wrap">
 {#if hasTags}
-  <BoardTagFilter {items} {filter} shown={visible.length} onchange={(next) => (picked = next)} />
+  <TagFilterBar {items} {filter} shown={visible.length} onchange={(next) => (picked = next)} />
 {/if}
 <nav class="jump" aria-label="Jump to a column">
   {#each set.columns as column (column.id)}

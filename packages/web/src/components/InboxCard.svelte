@@ -26,7 +26,13 @@
     onfetchtitle,
     oncompare,
     viewing = null,
+    activeTags = [],
+    ontagpick = undefined,
   }: {
+    /** Tags the list is filtered by, drawn as switched on. */
+    activeTags?: readonly string[];
+    /** Makes each tag a button that filters the list by it. */
+    ontagpick?: (tag: string) => void;
     item: InboxItem;
     /** The collection page this card is shown on — see CalendarChip. */
     viewing?: Collection | null;
@@ -282,7 +288,7 @@
     {:else if cardNotes}
       <p class="card-notes">{cardNotes}</p>
     {/if}
-    <TagChips tags={itemTags(item)} />
+    <TagChips tags={itemTags(item)} active={activeTags} onpick={ontagpick} />
     {#if hints?.untitled && onfetchtitle}
       <button
         type="button"
