@@ -80,7 +80,34 @@ describe('ViewCardModal actions menu', () => {
       props: { item: renderedItem, onclose },
     });
     flushSync();
+    return component;
   }
+
+  it('does not close again if navigation removes the card during its Back action', async () => {
+    const card = render();
+    const back = host.querySelector(
+      '[title="Back (Esc)"]',
+    ) as HTMLButtonElement;
+    back.click();
+    await unmount(card);
+    component = undefined;
+
+    expect(onclose).not.toHaveBeenCalled();
+  });
+
+  it('disables opening the reader while Back is saving', async () => {
+    render();
+    const back = host.querySelector(
+      '[title="Back (Esc)"]',
+    ) as HTMLButtonElement;
+    const read = host.querySelector(
+      '[aria-label="Read full screen"]',
+    ) as HTMLButtonElement;
+    flushSync(() => back.click());
+
+    expect(read.disabled).toBe(true);
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
+  });
 
   it.each([
     true,

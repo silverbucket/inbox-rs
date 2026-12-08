@@ -46,7 +46,7 @@
 
   let activeModal = $state<InboxItemType | null>(null);
   let editingItem = $state<InboxItem | undefined>(undefined);
-  let viewingItem = $state<InboxItem | null>(null);
+  let viewingItemId = $state<string | undefined>(undefined);
   let showCollectionForm = $state(false);
   let showGroupForm = $state(false);
   let userMenu = $state<UserMenuHandle | null>(null);
@@ -125,28 +125,24 @@
   });
   const bodyPage = $derived(isOverlayPage(route.page) ? lastListPage : route.page);
 
-  // The route's item as last seen in the store, so the card stays up for the
-  // moment between its deletion and the modal closing.
-  let routeItemSnapshot = $state<InboxItem | null>(null);
+  const shownItemId = $derived(route.page === 'item' ? route.itemId : viewingItemId);
+  // Keep the card up for the moment between its deletion and closing.
+  let itemSnapshot = $state<InboxItem | null>(null);
   $effect(() => {
-    if (route.page !== 'item' || !route.itemId) {
-      routeItemSnapshot = null;
+    if (!shownItemId) {
+      itemSnapshot = null;
       return;
     }
-    const live = $items[route.itemId];
+    const live = $items[shownItemId];
     if (live) {
-      routeItemSnapshot = live;
-    } else if (!$restoring && routeItemSnapshot?.id !== route.itemId) {
+      itemSnapshot = live;
+    } else if (!$restoring && itemSnapshot?.id !== shownItemId) {
       // Loaded, and it was never there: a link to something since deleted.
       showToast('That item no longer exists.');
       closeViewModal();
     }
   });
-  const shownItem = $derived(
-    route.page === 'item'
-      ? routeItemSnapshot?.id === route.itemId ? routeItemSnapshot : null
-      : viewingItem,
-  );
+  const shownItem = $derived(itemSnapshot?.id === shownItemId ? itemSnapshot : null);
 
   // True only when focus mode was entered by in-app navigation, so exiting
   // can pop the history entry instead of pushing a new one. A direct link
@@ -172,9 +168,10 @@
   }
 
   async function loadViewCardModal() {
+    const itemId = shownItemId;
     ViewCardModalComponent ??= await loadLazy<LazyComponent>(
       () => import('./components/ViewCardModal.svelte'),
-      closeViewModal,
+      () => closeViewModal(itemId),
     );
   }
 
@@ -251,20 +248,42 @@
     const config = $appConfig;
     const expected = formatRoute({ page: route.page, groupFilters: config.activeGroupFilters });
     if (window.location.hash !== expected) {
-      window.history.replaceState(null, '', expected);
+      window.history.replaceState(window.history.state, '', expected);
       route = { page: route.page, groupFilters: config.activeGroupFilters };
       lastAppliedFilterHash = config.activeGroupFilters === undefined ? undefined : `${route.page}::${config.activeGroupFilters.join(',')}`;
     }
   });
 
+  function syncCardHistory() {
+    viewingItemId = window.history.state?.viewingItemId;
+  }
+
+  function handlePopState() {
+    if (window.history.state?.reader) {
+      // Forward can revisit a reader entry after its view has closed.
+      window.history.back();
+      return;
+    }
+    syncCardHistory();
+  }
+
   function syncRoute() {
     navigationGeneration += 1;
     route = parseHash(window.location.hash);
+    syncCardHistory();
   }
 
   onMount(() => {
-    syncRoute();
     window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', handlePopState);
+    const state = window.history.state;
+    if (state?.viewingItemId) {
+      // A fresh load starts on the underlying page. The full-screen reader
+      // adds its own entry on top of the card's.
+      window.history.go(state.reader ? -2 : -1);
+    } else {
+      syncRoute();
+    }
 
     // Due-alert scheduler — app-level, so alerts fire regardless of which
     // page or filter is active. Idempotent across remounts.
@@ -284,6 +303,7 @@
 
     return () => {
       window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', handlePopState);
       stopArticleCatchUp();
     };
   });
@@ -304,7 +324,6 @@
     void routePage;
     activeModal = null;
     editingItem = undefined;
-    viewingItem = null;
   });
 
   // Keyed on bodyPage, not route.page: the focus popup needs its backdrop
@@ -467,7 +486,7 @@
     if (route.page !== 'search') return;
     const next: Route = query ? { page: 'search', query } : { page: 'search' };
     const hash = formatRoute(next);
-    if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
+    if (window.location.hash !== hash) window.history.replaceState(window.history.state, '', hash);
     route = next;
   }
 
@@ -703,8 +722,17 @@
   }
 
   function openView(item: InboxItem) {
-    viewingItem = item;
-    void loadViewCardModal();
+    if (route.page === 'item') {
+      navToItem(item.id);
+      return;
+    }
+    if (viewingItemId === item.id) return;
+    // Keep the list or board mounted while giving the browser's Back gesture
+    // an entry that closes the card.
+    const state = { viewingItemId: item.id };
+    if (viewingItemId) window.history.replaceState(state, '');
+    else window.history.pushState(state, '');
+    syncCardHistory();
   }
 
   // ---- Item links (#/item/:id) ----
@@ -714,17 +742,12 @@
 
   /** Follow a link to an item: its card replaces whatever card is open. */
   function navToItem(itemId: string) {
-    if (route.page === 'item' && route.itemId === itemId) return;
-    // The entries are marked so closing the card can step back through them
-    // (linked card → the list that linked it → the page underneath).
+    if (shownItemId === itemId) return;
     const state = { inApp: true };
-    if (viewingItem && route.page !== 'item') {
-      // The open card was opened by a click and has no history entry yet;
-      // give it one so Back from the linked card returns to it.
-      window.history.pushState(state, '', formatRoute({ page: 'item', itemId: viewingItem.id }));
-    }
-    window.history.pushState(state, '', formatRoute({ page: 'item', itemId }));
-    // pushState fires no hashchange.
+    const hash = formatRoute({ page: 'item', itemId });
+    // A link from the reader takes over its entry so Back reaches the card.
+    if (window.history.state?.reader) window.history.replaceState(state, '', hash);
+    else window.history.pushState(state, '', hash);
     syncRoute();
   }
 
@@ -733,24 +756,33 @@
   const shellRoute = $derived<Route>(route.page === 'item' ? { page: bodyPage } : route);
 
   // Listens in the capture phase: the card modal stops clicks inside it from
-  // bubbling, and most item links are clicked inside a card.
-  function handleItemLinkClick(e: MouseEvent) {
+  // bubbling, and most app links are clicked inside a card or its reader.
+  function handleAppLinkClick(e: MouseEvent) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const link = (e.target as Element | null)?.closest?.('a[href^="#/item/"]');
-    const itemId = itemIdFromHref(link?.getAttribute('href'));
-    if (!itemId) return;
+    const link = (e.target as Element | null)?.closest?.('a[href^="#/"]');
+    const hash = link?.getAttribute('href');
+    if (!hash) return;
+    const itemId = itemIdFromHref(hash);
+    if (!itemId && (!window.history.state?.reader || hash === window.location.hash)) return;
     e.preventDefault();
     // Following a link would discard a half-written new entry (navigation
     // closes that form), so links there are inert until it is saved.
     if (activeModal) return;
-    if ($items[itemId]) navToItem(itemId);
+    if (!itemId) {
+      // Keep the destination reachable on Forward when a reader link leaves the card.
+      window.history.replaceState(null, '', hash);
+      syncRoute();
+    } else if ($items[itemId]) navToItem(itemId);
     else showToast('That item no longer exists.');
   }
 
-  function closeViewModal() {
-    if (route.page !== 'item') {
-      viewingItem = null;
-    } else if (window.history.state?.inApp) {
+  function closeViewModal(itemId = shownItemId) {
+    if (!itemId || itemId !== shownItemId) return;
+    const state = window.history.state;
+    // The browser may have moved before the route's hashchange arrives.
+    const currentItemId = state?.viewingItemId ?? parseHash(window.location.hash).itemId;
+    if (itemId !== currentItemId) return;
+    if (state?.viewingItemId || state?.inApp) {
       window.history.back();
     } else {
       // A direct link or bookmark: there is nothing in-app to go back to.
@@ -936,7 +968,7 @@
     {/if}
 {/snippet}
 
-<svelte:window onkeydown={handleGlobalKeydown} onclickcapture={handleItemLinkClick} />
+<svelte:window onkeydown={handleGlobalKeydown} onclickcapture={handleAppLinkClick} />
 
 {#if $layout === 'sidebar'}
   <SidebarShell bind:this={sidebarShell} route={shellRoute} {navTo} {navToCollection} onsearch={navToSearch} {viewTodoCount} {totalTodoCount} onaddgroup={openGroupForm} onopensettings={openSettings} onopenhelp={() => shortcutHelpOpen = true} bind:userMenu>

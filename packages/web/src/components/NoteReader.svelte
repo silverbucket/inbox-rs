@@ -151,8 +151,8 @@
 
     return () => {
       window.removeEventListener('popstate', handlePopState);
-      // Closed some other way than Back: take the entry out again. (Unless a
-      // link was followed from here — then newer entries sit on top of it.)
+      // Closing in place consumes the reader's Back step. A followed link
+      // can already have moved history past it or replaced it.
       if (ownsHistoryEntry()) window.history.back();
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       clearTimeout(noticeTimer);

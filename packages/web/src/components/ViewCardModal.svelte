@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { InboxItem } from '@inbox-rs/rs-module';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import type { ImageItem, NoteItem } from '@inbox-rs/rs-module';
   import { noteImageFor, noteToImage } from '../lib/build-item';
   import { clearCardDraft } from '../lib/card-draft';
@@ -45,7 +45,7 @@
 
   let {
     item,
-    onclose,
+    onclose: notifyClose,
   }: {
     item: InboxItem;
     onclose: () => void;
@@ -80,6 +80,13 @@
   let discardEdits = $state<() => void>(() => {});
   let takeEdits = $state<() => Promise<TakenEdits>>(async () => (card) => card);
   let closing = $state(false);
+  let destroyed = false;
+  onDestroy(() => { destroyed = true; });
+
+  function close() {
+    // Browser Back can remove this card while an edit is saving.
+    if (!destroyed) notifyClose();
+  }
 
   // Reading view: the card's text alone, filling the screen. It reads the
   // editor's live text, so a line typed a moment ago is already in it.
@@ -103,7 +110,7 @@
   function openArticle(text: CardText, trigger: HTMLElement | null) {
     // The article arrives after a load: if the card's own text was opened
     // meanwhile, it must not appear when that reading view closes.
-    if (showReader) return;
+    if (closing || showReader) return;
     closeActions();
     // The button that asked, not whatever has focus now: the person may
     // have tabbed on while the article loaded.
@@ -163,7 +170,7 @@
       // The immediate local draft survives navigation and refresh, so closing
       // remains safe even when remoteStorage is temporarily unavailable.
     } finally {
-      onclose();
+      close();
     }
   }
 
@@ -196,7 +203,7 @@
     clearCardDraft(item.id, localStorage);
     showDelete = false;
     deleting = false;
-    onclose();
+    close();
   }
 
   async function toggleArchived() {
@@ -205,7 +212,7 @@
     changingArchiveState = true;
     try {
       await prepareAction();
-      if (await setArchived(item, willArchive)) onclose();
+      if (await setArchived(item, willArchive)) close();
     } catch (error) {
       console.error('Failed to change archive state', error);
       showToast('Could not change archive state');
@@ -288,7 +295,7 @@
       // Unfiled: no collectionId, so the converted todo lands in Unfiled.
       await convert(held, (card) => asOpenTodo(card, undefined));
       showPicker = false;
-      onclose();
+      close();
     } catch (error) {
       console.error('Failed to convert to unfiled todo', error);
       showToast('Failed to convert to todo');
@@ -316,7 +323,7 @@
       await convert(held, (card) => asOpenTodo(card, collectionId));
       recordCollectionUse(collectionId);
       showPicker = false;
-      onclose();
+      close();
     } catch (error) {
       console.error('Failed to convert to todo', error);
       showToast('Failed to convert to todo');
@@ -346,7 +353,7 @@
         detachCalendarOnConversion(updated, 'event');
         return updated as unknown as InboxItem;
       });
-      onclose();
+      close();
     } finally {
       convertingRef = false;
     }
@@ -499,7 +506,7 @@
       showToast('That collection is gone');
       return;
     }
-    if (await fileItem(item, target)) onclose();
+    if (await fileItem(item, target)) close();
   }
 
   function formatDate(iso: string): string {
@@ -756,6 +763,7 @@
             class="icon-btn read-trigger"
             title="Read full screen"
             aria-label="Read full screen"
+            disabled={closing}
             onclick={() => { closeActions(); showReader = true; }}
           >
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
