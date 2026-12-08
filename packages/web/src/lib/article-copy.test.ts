@@ -545,6 +545,16 @@ describe('startArticleCatchUp', () => {
     expect(live(waiting).articlePath).toBeDefined();
   });
 
+  it('asks the link preview service nothing while no link is waiting', async () => {
+    const stop = startArticleCatchUp();
+    bookmark({ articlePath: 'files/x.article.md' });
+    bookmark({ createdAt: '2026-10-01T00:00:00.000Z' });
+    announce();
+    await vi.advanceTimersByTimeAsync(3100);
+    stop();
+    expect(canFetchArticles).not.toHaveBeenCalled();
+  });
+
   it('stops when told to', async () => {
     const stop = startArticleCatchUp();
     bookmark();

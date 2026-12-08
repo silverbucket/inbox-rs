@@ -425,12 +425,15 @@ function isRecent(item: BookmarkItem, now: number): boolean {
 }
 
 async function catchUp(): Promise<void> {
-  if (get(restoring) || !(await canKeepArticles()) || !navigator.onLine) return;
+  if (get(restoring) || !articleCopiesEnabled() || !navigator.onLine) return;
   const now = Date.now();
   const waiting = Object.values(get(items)).filter(
     (item): item is BookmarkItem =>
       lacksArticleCheck(item) && isRecent(item, now) && !attempted.has(item.id),
   );
+  // The link preview service is only asked what it offers once a link is
+  // waiting: an app with nothing to fetch contacts nobody.
+  if (waiting.length === 0 || !(await canKeepArticles())) return;
   for (const item of waiting) {
     // The snapshot may be stale by now; act on the live bookmark.
     const live = get(items)[item.id];

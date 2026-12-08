@@ -603,7 +603,8 @@ test('nothing is fetched or offered when the service has no article platform, or
   const page = await openApp(session);
   const url = 'https://example.com/recent-link';
   // First a service that only does previews.
-  const seen = await routeSockethub(page, { [url]: ferry() }, ['metadata']);
+  const platforms = ['metadata'];
+  const seen = await routeSockethub(page, { [url]: ferry() }, platforms);
   await page.goto(webOrigin);
   const dialog = await openCard(page, 'Saved link recent-link');
   await page.waitForTimeout(5000);
@@ -641,16 +642,53 @@ test('nothing is fetched or offered when the service has no article platform, or
       { timeout: 20_000 },
     )
     .toBe(false);
-  await page.unrouteAll({ behavior: 'wait' });
-  const seenOff = await routeSockethub(page, { [url]: ferry() });
+  // The same route starts offering articles: swapping routes would let a
+  // background request out to the real server in between.
+  platforms.push('article');
   await page.reload();
   const again = await openCard(page, 'Saved link recent-link');
   await page.waitForTimeout(5000);
   await expect(
     again.getByRole('status', { name: 'Article text' }),
   ).toBeHidden();
-  expect(seenOff.articles).toEqual([]);
+  expect(seen.articles).toEqual([]);
   expect(await storedItem(session, 'recent-link')).not.toHaveProperty(
     'articlePath',
   );
+});
+
+test('an app with no link waiting for its article contacts no link preview service', async ({
+  context,
+  freshRsUser,
+  freshRsToken,
+  webOrigin,
+}) => {
+  const session = { context, freshRsUser, freshRsToken, webOrigin };
+  // Nothing here is waiting: a link older than the app catches up on, one
+  // already looked at, and one that has its copy.
+  await seedBookmark(session, 'long-ago', {
+    createdAt: new Date(Date.now() - 400 * DAY).toISOString(),
+  });
+  await seedBookmark(session, 'looked-at', {
+    articleChecked: new Date().toISOString(),
+  });
+  await seedBookmark(session, 'has-copy', {
+    articlePath: 'files/has-copy.article.md',
+    articleWords: 10,
+  });
+  const page = await openApp(session);
+  // No route: a request would go out to the real service. Seen here first.
+  const calls: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().startsWith('https://sockethub.silverbucket.net/')) {
+      calls.push(`${request.method()} ${request.url()}`);
+    }
+  });
+  await page.goto(webOrigin);
+  await expect(
+    page.getByRole('button', { name: 'Open Saved link long-ago' }),
+  ).toBeVisible({ timeout: 20_000 });
+  // Longer than the catch-up waits after the items settle.
+  await page.waitForTimeout(7000);
+  expect(calls).toEqual([]);
 });

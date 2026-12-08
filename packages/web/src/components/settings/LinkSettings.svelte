@@ -46,6 +46,8 @@
  let canFetchArticles = $state(false);
  $effect(() => {
    void $userSettings.sockethubUrl;
+   // With link previews off nothing is fetched, so nothing is asked.
+   if (!on) return;
    let current = true;
    void canFetchArticlesFrom(resolveSockethubEndpoint()).then((v) => {
      if (current) canFetchArticles = v;
