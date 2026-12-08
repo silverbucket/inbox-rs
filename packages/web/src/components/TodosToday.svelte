@@ -30,7 +30,12 @@
     onaddincollection,
     onreview,
     onshowplan,
+    activeTags = [],
+    ontagpick = undefined,
   }: {
+    /** Tags the Todos page is filtered by, and the handler that toggles one. */
+    activeTags?: readonly string[];
+    ontagpick?: (tag: string) => void;
     /** Open todos in view (due band included). */
     todos: InboxItem[];
     placements: Map<string, Placement>;
@@ -133,6 +138,8 @@
         dayTag={dayKey ? spanDayLabel(todo, dayKey) : undefined}
         {onselect}
         onaddincollection={onaddincollection}
+        {activeTags}
+        {ontagpick}
       />
     {/each}
   </ul>

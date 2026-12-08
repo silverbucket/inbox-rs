@@ -70,6 +70,28 @@ export {
 } from './runtime.js';
 export type { ScheduleInput, ScheduleKind } from './schedule.js';
 export { applySchedule, eventSchedule } from './schedule.js';
+export type {
+  RefreshTagNamesOptions,
+  TagNameCache,
+  TagNameStorage,
+} from './tag-names.js';
+export {
+  browserTagNameStorage,
+  countTagNames,
+  loadTagNames,
+  refreshTagNames,
+  TAG_NAMES_STORAGE_KEY,
+} from './tag-names.js';
+export type { TagCount } from './tags.js';
+export {
+  cleanTags,
+  completeTagList,
+  normalizeTag,
+  parseTagList,
+  readsAsTitleTag,
+  splitTitleTags,
+  suggestForTagList,
+} from './tags.js';
 
 /** Current item types — legacy types like 'voice-memo' are excluded */
 const CURRENT_TYPES: Set<string> = new Set<string>([

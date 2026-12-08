@@ -18,6 +18,7 @@ import {
   buildImageItem,
   buildNoteItem,
   buildTodoItem,
+  noteImageFor,
   noteToImage,
 } from './build-item';
 import { buildIcs } from './ics';
@@ -1169,6 +1170,45 @@ describe('noteToImage', () => {
     const result = await noteToImage(note, file);
 
     expect(result?.item.title).toBe('photo.jpg');
+  });
+});
+
+describe('noteImageFor', () => {
+  it('keeps the picture and takes everything else from the newer note', async () => {
+    const note: NoteItem = {
+      id: 'note-3',
+      type: 'note',
+      title: 'Bridge sketch',
+      body: 'first draft',
+      createdAt: '2026-04-29T08:00:00.000Z',
+    };
+    const file = new File(['png'], 'bridge.png', { type: 'image/png' });
+    const built = await noteToImage(note, file);
+
+    // Tagged, pinned and retitled while the picture was being read.
+    const newer: NoteItem = {
+      ...note,
+      title: 'Bridge sketch, final',
+      tags: ['garden'],
+      pinned: true,
+      collectionId: 'col-1',
+    };
+
+    expect(noteImageFor(newer, built?.item as ImageItem)).toEqual({
+      id: 'note-3',
+      type: 'image',
+      title: 'Bridge sketch, final',
+      body: 'first draft',
+      description: undefined,
+      filePath: 'files/note-3.png',
+      mimeType: 'image/png',
+      thumbPath: undefined,
+      thumbMimeType: undefined,
+      collectionId: 'col-1',
+      tags: ['garden'],
+      pinned: true,
+      createdAt: '2026-04-29T08:00:00.000Z',
+    });
   });
 });
 

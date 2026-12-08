@@ -272,13 +272,18 @@ export async function getInboxFolder<T>(
   const ids = Object.keys(listed.items ?? {}).filter((k) => !k.endsWith('/'));
   return Promise.all(
     ids.map(async (id) => {
-      const r = await fetch(`${base}${id}`, {
-        headers,
-        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
-      });
-      if (!r.ok)
-        throw new Error(`GET /inbox/${folder}/${id}: HTTP ${r.status}`);
-      return (await r.json()) as T;
+      // A document the listing names can answer 404 for an instant while
+      // the app is rewriting it. Ask again before calling it missing.
+      for (let attempt = 1; ; attempt++) {
+        const r = await fetch(`${base}${id}`, {
+          headers,
+          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        });
+        if (r.ok) return (await r.json()) as T;
+        if (r.status !== 404 || attempt === 4)
+          throw new Error(`GET /inbox/${folder}/${id}: HTTP ${r.status}`);
+        await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+      }
     }),
   );
 }

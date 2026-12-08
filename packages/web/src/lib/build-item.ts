@@ -237,14 +237,41 @@ export async function noteToImage(
     },
   );
   if (!built) return null;
-  const item = built.item as ImageItem;
+  return { ...built, item: noteImageFor(note, built.item as ImageItem) };
+}
+
+/**
+ * The image card `noteToImage` made, for a newer copy of the same note: the
+ * picture stays, everything the note carries (text, placement, schedule,
+ * tags, pin, todo state) is taken from `note`. Reading the picture takes a
+ * while, and the note can change meanwhile; the caller applies this to the
+ * stored note at the moment it writes.
+ */
+export function noteImageFor(note: NoteItem, image: ImageItem): ImageItem {
+  const item: ImageItem = {
+    id: note.id,
+    type: 'image',
+    // An untitled note took the file's name.
+    title: note.title || image.title,
+    filePath: image.filePath,
+    mimeType: image.mimeType,
+    thumbPath: image.thumbPath,
+    thumbMimeType: image.thumbMimeType,
+    description: note.description || undefined,
+    createdAt: note.createdAt,
+  };
+  if (note.body) item.body = note.body;
+  preserveCollection(
+    { id: note.id, createdAt: note.createdAt, editItem: note },
+    item,
+  );
   if (note.pinned) item.pinned = true;
   if (note.isTodo) {
     item.isTodo = true;
     if (note.completed) item.completed = true;
     if (note.completedAt) item.completedAt = note.completedAt;
   }
-  return built;
+  return item;
 }
 
 export interface AudioFormData {

@@ -1,14 +1,21 @@
 <!-- packages/web/src/components/CaptureSheet.svelte -->
 <script lang="ts">
   import { autofocus } from '../lib/actions';
+  import type { CaptureOptions } from '../lib/capture';
+  import { detectCaptureKind, splitNoteTags } from '../lib/capture-detect';
+  import { allTags } from '../lib/tag-actions';
+  import TagSuggest from './tags/TagSuggest.svelte';
 
   let {
     oncapture,
     onfile,
     onrecord,
     onclose,
+    tags = [],
   }: {
-    oncapture: (raw: string) => void;
+    /** Tags every capture made here gets: the ones the Inbox is filtered by. */
+    tags?: readonly string[];
+    oncapture: (raw: string, options?: CaptureOptions) => void;
     onfile: (file: File) => void;
     onrecord: () => void;
     onclose: () => void;
@@ -16,11 +23,29 @@
 
   let value = $state('');
   let fileInputEl = $state<HTMLInputElement | null>(null);
+  let textEl = $state<HTMLTextAreaElement>();
   const canSave = $derived(!!value.trim());
+
+  // `#words` typed in a one-line note become its tags; pasted text is
+  // stored as it reads (see CaptureBar). Emptying the field starts over.
+  let pasted = $state(false);
+  $effect(() => {
+    if (!value) pasted = false;
+  });
+  const typedTags = $derived.by(() => {
+    if (pasted) return [];
+    const detected = detectCaptureKind(value);
+    return detected.kind === 'note' ? splitNoteTags(detected.body).tags : [];
+  });
+
+  // Tags are only read from a note typed on one line: suggest them only then.
+  const suggesting = $derived(!pasted && !/[\r\n]/.test(value.trim()));
+
+  const shownTags = $derived([...new Set([...tags, ...typedTags])]);
 
   function save() {
     if (!canSave) return;
-    oncapture(value);
+    oncapture(value, { readTags: !pasted });
     value = '';
     onclose();
   }
@@ -47,9 +72,19 @@
   </header>
   <textarea
     use:autofocus
+    bind:this={textEl}
     bind:value
     placeholder="Paste a link, jot a note…"
+    onpaste={() => (pasted = true)}
+    oninput={(e) => {
+      if (e instanceof InputEvent && e.inputType === 'insertFromDrop') pasted = true;
+    }}
   ></textarea>
+  <!-- The tags already in use, in a row above the keyboard. -->
+  <TagSuggest inline input={textEl} bind:value known={$allTags} enabled={suggesting} />
+  {#if shownTags.length}
+    <p class="tagged" role="status">Tagged {shownTags.map((t) => `#${t}`).join(' ')}</p>
+  {/if}
   <footer>
     <button class="attach" type="button" onclick={() => fileInputEl?.click()}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -104,6 +139,13 @@
     border: none; outline: none; background: none;
     padding: 1.1rem;
     font: inherit; font-size: 1.05rem; color: var(--text);
+  }
+  .tagged {
+    margin: 0;
+    padding: 0.4rem 1.1rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--accent-text);
   }
   footer {
     display: flex; gap: 0.5rem;

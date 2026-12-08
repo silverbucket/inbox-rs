@@ -477,6 +477,55 @@ describe('DirectRS', () => {
     });
   });
 
+  describe('listFolder', () => {
+    it('lists the documents of a folder with their ETags', async () => {
+      const fetchImpl = vi.fn().mockResolvedValue(
+        jsonResponse({
+          '@context': 'http://remotestorage.io/spec/folder-description',
+          items: {
+            abc: { ETag: 'e1', 'Content-Type': 'application/json' },
+            def: { ETag: 'e2' },
+            'nested/': { ETag: 'e3' },
+          },
+        }),
+      );
+      const rs = new DirectRS(config, fetchImpl);
+
+      await expect(rs.listFolder('items/')).resolves.toEqual({
+        abc: 'e1',
+        def: 'e2',
+      });
+      expect(fetchImpl).toHaveBeenCalledWith(
+        'https://storage.example.com/storage/alice/inbox/items/',
+        { headers: { Authorization: 'Bearer tok' } },
+      );
+    });
+
+    it('reads the flat listing of the first spec drafts', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValue(jsonResponse({ abc: 'e1', 'nested/': 'e2' }));
+      const rs = new DirectRS(config, fetchImpl);
+      await expect(rs.listFolder('items/')).resolves.toEqual({ abc: 'e1' });
+    });
+
+    it('is empty for a folder that does not exist yet', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 404 }));
+      const rs = new DirectRS(config, fetchImpl);
+      await expect(rs.listFolder('items/')).resolves.toEqual({});
+    });
+
+    it('throws on any other failure', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 401 }));
+      const rs = new DirectRS(config, fetchImpl);
+      await expect(rs.listFolder('items/')).rejects.toThrow('List failed: 401');
+    });
+  });
+
   describe('getObject', () => {
     it('GETs JSON with bearer auth', async () => {
       const fetchImpl = vi

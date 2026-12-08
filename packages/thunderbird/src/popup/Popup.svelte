@@ -1,9 +1,15 @@
 <script lang="ts">
+  import {
+    browserTagNameStorage,
+    loadTagNames,
+    type TagCount,
+  } from '@inbox-rs/rs-module/runtime';
   import { DirectRS } from '../lib/rs';
   import { getConfig } from '../lib/storage';
   import { extractTextBody } from '../lib/mime';
   import { hasStorageOriginPermission } from '../lib/permissions';
   import { runSaveEmail } from './save-orchestrator';
+  import TagOffers from './TagOffers.svelte';
 
   let connected = $state(false);
   let permissionMissing = $state(false);
@@ -16,6 +22,11 @@
   let author = $state('');
   let bodyText = $state('');
   let notes = $state('');
+  // Tag names separated by spaces or commas.
+  let tags = $state('');
+  let tagsField = $state<HTMLInputElement>();
+  // The tags already in use, read from storage in the background.
+  let knownTags = $state<TagCount[]>([]);
   let messageUrl = $state('');
 
   $effect(() => {
@@ -32,6 +43,12 @@
 
       rs = new DirectRS(config);
       connected = true;
+      void loadTagNames(
+        rs,
+        config.href,
+        browserTagNameStorage(browser.storage.local),
+        (found) => (knownTags = found),
+      );
 
       try {
         const tabs = await messenger.tabs.query({ active: true, currentWindow: true });
@@ -66,7 +83,7 @@
     saving = true;
     saveError = '';
     try {
-      const result = await runSaveEmail({ rs, subject, author, bodyText, notes, messageUrl });
+      const result = await runSaveEmail({ rs, subject, author, bodyText, notes, messageUrl, tags });
       if (result.ok) {
         saved = true;
         setTimeout(() => window.close(), 2000);
@@ -114,6 +131,8 @@
         <div class="body-preview">{bodyText.length > 500 ? `${bodyText.slice(0, 500)}...` : bodyText}</div>
       {/if}
       <textarea bind:value={notes} placeholder="Add a note (optional)" rows="3"></textarea>
+      <input type="text" bind:this={tagsField} bind:value={tags} placeholder="Tags (optional), e.g. garden buy" aria-label="Tags" autocapitalize="none" autocomplete="off" spellcheck="false" />
+      <TagOffers bind:value={tags} known={knownTags} field={tagsField} />
       <button type="submit" class="btn-primary" disabled={saving || !subject.trim()}>
         {saving ? 'Saving...' : 'Save to Inbox'}
       </button>

@@ -41,12 +41,15 @@
   import DocumentForm from './add-entry/DocumentForm.svelte';
   import EmailForm from './add-entry/EmailForm.svelte';
   import TodoForm from './add-entry/TodoForm.svelte';
+  import TagEditor from './tags/TagEditor.svelte';
+  import { cleanTags, itemTags, withTags } from '../lib/tags';
 
   let {
     type,
     editItem = undefined,
     collectionId = undefined,
     prefillTitle = '',
+    prefillTags = [],
     prefillPlan = null,
     prefillFile = undefined,
     onclose,
@@ -59,6 +62,9 @@
         See `initialDestination`. */
     collectionId?: string | null;
     prefillTitle?: string;
+    /** Tags the new item starts with: typed where it was opened from, or
+        the ones that list is filtered by. */
+    prefillTags?: readonly string[];
     /** Soft plan picked before opening (Todos quick-add), applied on save. */
     prefillPlan?: Plan | null;
     prefillFile?: File;
@@ -67,6 +73,13 @@
   } = $props();
 
   const isEdit = !!editItem;
+  // The form has a Tags row, so nothing in a title is read for tags here:
+  // whoever opens the form with a typed title sends its `#words` along as
+  // `prefillTags` (and sends pasted text as it reads).
+  // svelte-ignore state_referenced_locally
+  let tags = $state(
+    cleanTags([...(editItem ? itemTags(editItem) : []), ...prefillTags]),
+  );
   let saving = $state(false);
   let error = $state('');
 
@@ -250,7 +263,8 @@
         : new Date().toISOString();
       const result = await formBuildItem({ id, createdAt, isEdit, editItem });
       if (!result) return;
-      const { item, fileData, thumbData, removePaths } = result;
+      const { fileData, thumbData, removePaths } = result;
+      const item = withTags(result.item, tags);
 
       // Preserve todo fields when editing non-todo types (converted items).
       // For actual todo types, the form's completed checkbox is the source
@@ -447,6 +461,12 @@
           bind:draftTitle
         />
       {/if}
+
+      <TagEditor
+        {tags}
+        onadd={(tag) => (tags = [...tags, tag])}
+        onremove={(tag) => (tags = tags.filter((t) => t !== tag))}
+      />
 
       {#if showCollectionPicker}
         <!-- Mirrors the card view's filing zone exactly: meta-strip location

@@ -40,7 +40,27 @@ describe('CaptureSheet', () => {
     flushSync();
     (host.querySelector('.save') as HTMLButtonElement).click();
     flushSync();
-    expect(oncapture).toHaveBeenCalledWith('a thought on a call');
+    expect(oncapture).toHaveBeenCalledWith('a thought on a call', {
+      readTags: true,
+    });
+  });
+
+  it('shows the tags a typed note will get, but not for pasted text', () => {
+    render();
+    const ta = host.querySelector('textarea') as HTMLTextAreaElement;
+    ta.value = 'buy seeds #garden';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(host.querySelector('.tagged')?.textContent).toContain('#garden');
+
+    ta.dispatchEvent(new Event('paste', { bubbles: true }));
+    flushSync();
+    expect(host.querySelector('.tagged')).toBeNull();
+    (host.querySelector('.save') as HTMLButtonElement).click();
+    flushSync();
+    expect(oncapture).toHaveBeenCalledWith('buy seeds #garden', {
+      readTags: false,
+    });
   });
 
   it('disables Save when empty', () => {

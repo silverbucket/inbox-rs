@@ -62,6 +62,20 @@ describe('runSavePage', () => {
     vi.clearAllMocks();
   });
 
+  it('puts the Tags field on the bookmark, and none when it is blank', async () => {
+    mockFetch.mockResolvedValue({ ok: true });
+    const rs = makeRS();
+
+    await runSavePage({ rs, ...basePageParams, tags: 'reading #Later' });
+    await runSavePage({ rs, ...basePageParams, tags: '  ' });
+
+    const puts = mockFetch.mock.calls.filter(
+      ([, init]) => init?.method === 'PUT',
+    );
+    expect(JSON.parse(puts[0]?.[1].body).tags).toEqual(['reading', 'later']);
+    expect(JSON.parse(puts[1]?.[1].body)).not.toHaveProperty('tags');
+  });
+
   it('returns ok:true on a successful bookmark save', async () => {
     mockFetch.mockResolvedValue({ ok: true });
     const rs = makeRS();
@@ -279,6 +293,16 @@ describe('runSaveNote', () => {
         headers: expect.objectContaining({ Authorization: 'Bearer tok' }),
       }),
     );
+  });
+
+  it('puts the Tags field on the note, cleaned', async () => {
+    mockFetch.mockResolvedValue({ ok: true });
+    const rs = makeRS();
+
+    await runSaveNote({ rs, ...baseNoteParams, tags: 'Garden, #buy garden' });
+
+    const stored = JSON.parse(mockFetch.mock.calls[0]?.[1].body);
+    expect(stored.tags).toEqual(['garden', 'buy']);
   });
 
   it('produces a NoteItem with the expected shape', async () => {

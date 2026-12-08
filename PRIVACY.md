@@ -1,6 +1,6 @@
 # Inbox RS – Privacy Policy
 
-Last updated: December 2, 2026
+Last updated: December 8, 2026
 
 This policy covers the Inbox RS web app at https://inbox.5apps.com, its Chrome and Firefox extensions, and its Thunderbird add-on. Inbox RS is open source and runs on your device. It does not require an Inbox RS account or use an Inbox RS database for your saved content.
 
@@ -15,6 +15,8 @@ Your provider receives your saved content and connection requests. Authorization
 The browser extension reads page metadata to support capture and saves content when you use its popup or context-menu actions. When you save a page that contains an article, the extension also reads the page's text and stores a text copy of the article with the bookmark, in your storage and nowhere else, so you can read it after the page changes or goes away. Pages you do not save are not read for this. Turn it off with "Keep the text of saved articles" in the web app's link settings, synced to the same storage account. The extension does not automatically upload your browsing history. Saving an image may fetch the image from its original host.
 
 The Thunderbird add-on reads the displayed message to prepare its save popup. When you click Save to Inbox, it sends the subject, sender, text body, message reference, and any note you entered to your chosen storage. It does not automatically import your mailbox or save message attachments.
+
+To suggest the tags you already use, the extension, the Thunderbird add-on and the quick capture app read your saved items from your storage when they open, and keep the tag names (not the items) on your device. Disconnecting removes them.
 
 ## Link previews and external content
 

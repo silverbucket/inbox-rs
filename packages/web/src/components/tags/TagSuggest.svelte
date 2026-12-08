@@ -7,17 +7,37 @@
    * Enter then takes it; Escape puts the list away. Until a suggestion is
    * chosen, Enter does what it always did in the field, so a new tag that
    * happens to start like an existing one is kept as typed.
+   *
+   * `inline` draws the suggestions as a row where the component stands,
+   * for a field that fills a phone screen: a list hung under such a field
+   * would be behind the keyboard. Put the component right under the field.
+   *
+   * The tags to suggest are handed in (`known`) rather than read from the
+   * item store, so the quick capture app, which has no item store, can use
+   * this too.
    */
   import { tick } from 'svelte';
-  import { allTags } from '../../lib/tag-actions';
-  import { splitTitleTags, suggestTags, tagAtCaret } from '../../lib/tags';
+  import {
+    splitTitleTags,
+    suggestTags,
+    type TagCount,
+    tagAtCaret,
+  } from '../../lib/tags';
 
   let {
     input,
     value = $bindable(),
+    known,
+    inline = false,
+    enabled = true,
   }: {
-    input: HTMLInputElement | undefined;
+    input: HTMLInputElement | HTMLTextAreaElement | undefined;
     value: string;
+    /** Every tag in use, most used first. */
+    known: readonly TagCount[];
+    inline?: boolean;
+    /** Off while what is in the field would not be read for tags. */
+    enabled?: boolean;
   } = $props();
 
   const listId = `tag-suggest-${Math.random().toString(36).slice(2, 9)}`;
@@ -30,12 +50,14 @@
   let chosen = $state<string | null>(null);
   let position = $state({ top: 0, left: 0, width: 0 });
 
-  const typing = $derived(focused && !dismissed ? tagAtCaret(value, caret) : null);
+  const typing = $derived(
+    enabled && focused && !dismissed ? tagAtCaret(value, caret) : null,
+  );
   const suggestions = $derived.by(() => {
     if (!typing) return [];
     // Tags already written elsewhere in the title aren't offered twice.
     const rest = value.slice(0, typing.start) + value.slice(typing.end);
-    const found = suggestTags($allTags, typing.fragment, splitTitleTags(`x ${rest}`).tags);
+    const found = suggestTags(known, typing.fragment, splitTitleTags(`x ${rest}`).tags);
     // Nothing to add when the only match is what's already typed.
     return found.length === 1 && found[0].tag === typing.fragment ? [] : found;
   });
@@ -44,7 +66,7 @@
   const highlighted = $derived(chosen ? suggestions.findIndex((s) => s.tag === chosen) : -1);
 
   function place() {
-    if (!input) return;
+    if (!input || inline) return;
     const r = input.getBoundingClientRect();
     position = { top: r.bottom + 4, left: r.left, width: r.width };
   }
@@ -102,7 +124,7 @@
   }
 
   $effect(() => {
-    const el = input;
+    const el: HTMLElement | undefined = input;
     if (!el) return;
     const onInput = () => {
       dismissed = false;
@@ -139,7 +161,7 @@
 
   // Say which field owns the list, and which option is highlighted.
   $effect(() => {
-    const el = input;
+    const el: HTMLElement | undefined = input;
     if (!el || !open) return;
     el.setAttribute('aria-controls', listId);
     if (highlighted >= 0) {
@@ -152,8 +174,9 @@
   });
 
   // The list is fixed to the field; if the page moves under it, put it away.
+  // An inline row moves with the page (and a phone's keyboard resizes it).
   $effect(() => {
-    if (!open) return;
+    if (!open || inline) return;
     // The field's own text scrolling as a long title is typed doesn't count.
     const close = (e: Event) => {
       if (e.target !== input) dismissed = true;
@@ -170,10 +193,13 @@
 {#if open}
   <ul
     class="suggest"
+    class:inline
     id={listId}
     role="listbox"
     aria-label="Tags"
-    style="top: {position.top}px; left: {position.left}px; min-width: min({position.width}px, 14rem)"
+    style={inline
+      ? undefined
+      : `top: ${position.top}px; left: ${position.left}px; min-width: min(${position.width}px, 14rem)`}
   >
     {#each suggestions as s, i (s.tag)}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -188,7 +214,9 @@
         <span>#{s.tag}</span><span class="n">{s.count}</span>
       </li>
     {/each}
-    <li class="hint" role="presentation">Tab to complete</li>
+    {#if !inline}
+      <li class="hint" role="presentation">Tab to complete</li>
+    {/if}
   </ul>
 {/if}
 
@@ -242,5 +270,32 @@
       min-height: 2.75rem;
       align-items: center;
     }
+  }
+
+  /* A row in the flow of the page: scrolls sideways when the tags do not
+     fit, so it never grows taller than one line above the keyboard. */
+  .suggest.inline {
+    position: static;
+    display: flex;
+    gap: 0.4rem;
+    max-width: none;
+    padding: 0.4rem 1rem;
+    border: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .suggest.inline li {
+    flex: none;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    align-items: center;
+    padding: 0 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
   }
 </style>

@@ -15,6 +15,7 @@
     formatDuration,
     getConfig,
     getHistory,
+    loadKnownTags,
     pendingCount,
     removeRecord,
     startConnect,
@@ -37,6 +38,8 @@
     type Mode,
   } from './theme';
   import StagingBadge from '../components/StagingBadge.svelte';
+  import TagSuggest from '../components/tags/TagSuggest.svelte';
+  import type { TagCount } from '../lib/tags';
 
   // File Handling API ("Open with Inbox RS" on desktop Chromium).
   type LaunchQueue = {
@@ -55,7 +58,21 @@
   // Set when the share sheet handed us a link: its title is kept apart from
   // the composer so the capture becomes a titled bookmark, not a note.
   let sharedLink = $state<SharedLink | null>(null);
+  // `#words` typed in a one-line note become its tags, as in the main app.
+  // Text that was shared, pasted or dropped in is content (a tweet has
+  // hashtags of its own) and is saved as it reads. Emptying the field
+  // starts over.
+  let foreignText = $state(false);
+  $effect(() => {
+    if (!captureText) foreignText = false;
+  });
   let textField = $state<HTMLTextAreaElement | null>(null);
+  // The tags already in use, suggested while a `#word` is typed. Only a
+  // note typed on one line is read for tags, so only then are they offered.
+  let knownTags = $state<TagCount[]>([]);
+  const suggestingTags = $derived(
+    mode === 'note' && !foreignText && !/[\r\n]/.test(captureText.trim()),
+  );
   let history = $state<CaptureRecord[]>([]);
   let status = $state('');
   let syncing = $state(false);
@@ -112,6 +129,7 @@
     history = getHistory();
     isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
     status = idleStatus();
+    void loadKnownTags((tags) => (knownTags = tags), config);
     // Files from a POST share (stashed by the service worker) are offered
     // for saving; existing captures sync regardless, and a pickup failure
     // must outlive that sync's status line.
@@ -158,6 +176,7 @@
       captureText = captureText
         ? `${captureText}\n${sharedParts.join('\n')}`
         : sharedParts.join('\n');
+      foreignText = true;
       window.history.replaceState(null, '', window.location.pathname);
       requestAnimationFrame(() => textField?.focus());
     }
@@ -254,8 +273,12 @@
 
   async function send() {
     if (!canSend) return;
+    let tagged = '';
     if (mode === 'note') {
-      captureNote(captureText, sharedLink ?? undefined);
+      const record = captureNote(captureText, sharedLink ?? undefined, {
+        readTags: !foreignText,
+      });
+      tagged = (record.item.tags ?? []).map((tag) => ` #${tag}`).join('');
       sharedLink = null;
       // Refocus synchronously (still within the tap gesture) so the keyboard
       // stays up for rapid write → send → write entry.
@@ -269,7 +292,7 @@
     }
     captureText = '';
     history = getHistory();
-    status = navigator.onLine ? 'Saved ✓' : 'Saved offline';
+    status = `${navigator.onLine ? 'Saved ✓' : 'Saved offline'}${tagged}`;
     await syncNow();
   }
 
@@ -382,6 +405,7 @@
   }
   function disconnect() {
     clearConfig();
+    knownTags = [];
     connectedAddress = '';
     status = 'Disconnected';
   }
@@ -429,6 +453,7 @@
         return;
       }
       captureText = appendText(captureText, pasted);
+      foreignText = true;
       textField?.focus();
       status = 'Pasted ✓';
     } catch {
@@ -600,10 +625,23 @@
         bind:value={captureText}
         use:autofocus
         onkeydown={onNoteKey}
+        onpaste={() => (foreignText = true)}
+        oninput={(e) => {
+          if (e instanceof InputEvent && e.inputType === 'insertFromDrop') foreignText = true;
+        }}
         placeholder={mode === 'note' ? 'Jot it down…' : 'Add some text…'}
         aria-label="Capture text"
       ></textarea>
       <button class="paste" type="button" onclick={pasteFromClipboard}>Paste</button>
+    </div>
+    <div class="tag-offers">
+      <TagSuggest
+        inline
+        input={textField ?? undefined}
+        bind:value={captureText}
+        known={knownTags}
+        enabled={suggestingTags}
+      />
     </div>
 
     <button class="send" type="button" onclick={send} disabled={!canSend}>
@@ -908,6 +946,16 @@
     gap: 1rem;
     padding: 1.5rem;
     min-height: 0;
+  }
+  /* The shared suggestion row, in this app's colours. */
+  .tag-offers {
+    --border: var(--line);
+    --text-muted: var(--ink-faint);
+    color: var(--ink-soft);
+  }
+  .tag-offers :global(.suggest.inline) {
+    padding-inline: 0;
+    border-top: none;
   }
   .attachment-composer {
     position: relative;

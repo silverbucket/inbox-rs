@@ -15,7 +15,7 @@ p { overflow-wrap: anywhere; }
 </head>
 <body><main>
 <h1>Inbox RS – Privacy Policy</h1>
-<p>Last updated: December 2, 2026</p>
+<p>Last updated: December 8, 2026</p>
 <p>This policy covers the Inbox RS web app at https://inbox.5apps.com, its Chrome and Firefox extensions, and its Thunderbird add-on. Inbox RS is open source and runs on your device. It does not require an Inbox RS account or use an Inbox RS database for your saved content.</p>
 <h2>Your content and storage provider</h2>
 <p>Inbox RS stores the items you create or choose to save, including URLs, titles, notes, selected text, the text of saved articles, images, files, audio, email text, and organizational settings. The web app can keep data locally for offline use and sync it directly with the remoteStorage provider you connect. The extensions send saved items directly to that provider.</p>
@@ -23,6 +23,7 @@ p { overflow-wrap: anywhere; }
 <h2>Browser and email access</h2>
 <p>The browser extension reads page metadata to support capture and saves content when you use its popup or context-menu actions. When you save a page that contains an article, the extension also reads the page's text and stores a text copy of the article with the bookmark, in your storage and nowhere else, so you can read it after the page changes or goes away. Pages you do not save are not read for this. Turn it off with "Keep the text of saved articles" in the web app's link settings, synced to the same storage account. The extension does not automatically upload your browsing history. Saving an image may fetch the image from its original host.</p>
 <p>The Thunderbird add-on reads the displayed message to prepare its save popup. When you click Save to Inbox, it sends the subject, sender, text body, message reference, and any note you entered to your chosen storage. It does not automatically import your mailbox or save message attachments.</p>
+<p>To suggest the tags you already use, the extension, the Thunderbird add-on and the quick capture app read your saved items from your storage when they open, and keep the tag names (not the items) on your device. Disconnecting removes them.</p>
 <h2>Link previews and external content</h2>
 <p>When link previews are enabled (the default for the browser extension), Inbox RS sends a saved page URL to a Sockethub relay to retrieve metadata. The default relay is https://sockethub.silverbucket.net/sockethub-http. In the browser extension, Save Page uses this default relay; it removes fragments and embedded HTTP credentials first, but the URL path and query can still contain personal information. Disable link previews in the web app&#x27;s link-preview setting, synced to the same storage account, to disable these lookups in the extension.</p>
 <p>The web app also supports a custom Sockethub endpoint. The relay contacts the target website, and preview images or favicons may be fetched from external hosts. These services receive the requested URLs and ordinary network information such as IP addresses. Their logging and retention are controlled by their operators.</p>

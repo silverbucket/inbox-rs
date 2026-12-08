@@ -103,6 +103,7 @@ describe('CollectionView capture handling', () => {
       expect(captureDetected).toHaveBeenCalledWith(
         'remember the milk',
         'col-1',
+        expect.objectContaining({ readTags: true }),
       );
     });
     expect(showToast).toHaveBeenCalledWith(

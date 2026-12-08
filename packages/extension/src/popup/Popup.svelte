@@ -4,12 +4,18 @@
     type LinkEvent,
     type LinkMetadata,
   } from '@inbox-rs/rs-module';
+  import {
+    browserTagNameStorage,
+    loadTagNames,
+    type TagCount,
+  } from '@inbox-rs/rs-module/runtime';
   import browser from 'webextension-polyfill';
   import { DirectRS } from '../lib/rs';
   import { getConfig } from '../lib/storage';
   import { fetchPageMetadataForSave, pickPreviewImage } from './page-metadata';
   import { isImageUrl } from './save-logic';
   import { runSavePage, runSaveNote } from './save-orchestrator';
+  import TagOffers from './TagOffers.svelte';
 
   type Mode = 'page' | 'note';
 
@@ -41,6 +47,12 @@
   let noteTitle = $state('');
   let noteBody = $state('');
 
+  // One Tags field for both modes: names separated by spaces or commas.
+  let tags = $state('');
+  let tagsField = $state<HTMLInputElement>();
+  // The tags already in use, read from storage in the background.
+  let knownTags = $state<TagCount[]>([]);
+
   $effect(() => {
     init();
   });
@@ -57,6 +69,12 @@
     if (config?.token && config?.href) {
       rs = new DirectRS(config);
       connected = true;
+      void loadTagNames(
+        rs,
+        config.href,
+        browserTagNameStorage(browser.storage.local),
+        (found) => (knownTags = found),
+      );
 
       if (tabId) {
         try {
@@ -127,6 +145,7 @@
         rs, pageUrl: url, pageTitle: pageTitle.trim() || tabTitle, pageNote, pageDescription,
         embeddedContent, tweetImages, ogImage, favicon, siteName, isDirectImage,
         event: pageEvent,
+        tags,
         readArticle: url === tabUrl ? readArticle : undefined,
       });
       if (result.ok) {
@@ -146,7 +165,7 @@
     saving = true;
     saveError = '';
     try {
-      const result = await runSaveNote({ rs, noteTitle, noteBody });
+      const result = await runSaveNote({ rs, noteTitle, noteBody, tags });
       if (result.ok) {
         saved = true;
         setTimeout(() => window.close(), 2000);
@@ -210,6 +229,8 @@
           <div class="tweet-images-note">{tweetImages.length} image{tweetImages.length > 1 ? 's' : ''} will be saved</div>
         {/if}
         <textarea bind:value={pageNote} placeholder="Add a note (optional)" rows="2"></textarea>
+        <input type="text" bind:this={tagsField} bind:value={tags} placeholder="Tags (optional), e.g. garden buy" aria-label="Tags" autocapitalize="none" autocomplete="off" spellcheck="false" />
+        <TagOffers bind:value={tags} known={knownTags} field={tagsField} />
         <button type="submit" class="btn-primary" disabled={saving || !pageUrl}>
           {saving ? 'Saving...' : isDirectImage ? 'Save Image' : 'Save Page'}
         </button>
@@ -221,6 +242,8 @@
       <form class="save-form" onsubmit={(e) => { e.preventDefault(); saveNote(); }}>
         <input type="text" bind:value={noteTitle} placeholder="Title (optional)" />
         <textarea bind:value={noteBody} placeholder="What's on your mind?" rows="5"></textarea>
+        <input type="text" bind:this={tagsField} bind:value={tags} placeholder="Tags (optional), e.g. garden buy" aria-label="Tags" autocapitalize="none" autocomplete="off" spellcheck="false" />
+        <TagOffers bind:value={tags} known={knownTags} field={tagsField} />
         <button type="submit" class="btn-primary" disabled={saving || !noteBody.trim()}>
           {saving ? 'Saving...' : 'Save Note'}
         </button>

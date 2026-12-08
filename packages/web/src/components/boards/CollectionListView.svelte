@@ -12,14 +12,41 @@
   import { setItemCompleted } from '../../lib/schedule-sync';
   import { showToast } from '../../lib/toast';
   import { relativeAge } from '../../lib/triage';
-  import { itemTags } from '../../lib/tags';
+  import {
+    isFiltering,
+    itemTags,
+    matchesTagFilter,
+    NO_TAG_FILTER,
+    pruneFilter,
+    type TagFilter,
+    toggleTag,
+  } from '../../lib/tags';
   import TagChips from '../tags/TagChips.svelte';
+  import TagFilterBar from '../tags/TagFilterBar.svelte';
 
   let {
     collection,
     items,
     onselect,
-  }: { collection: Collection; items: InboxItem[]; onselect: (item: InboxItem) => void } = $props();
+    tagFilter: picked = $bindable(NO_TAG_FILTER),
+  }: {
+    collection: Collection;
+    items: InboxItem[];
+    onselect: (item: InboxItem) => void;
+    /** The tags the list is narrowed to. Bind it to share one filter with
+        the collection's other views; left alone, the list keeps its own. */
+    tagFilter?: TagFilter;
+  } = $props();
+
+  // ── Tag filter: this device's view of the list, never stored ──
+  // A tag that has left the collection stops filtering, for good.
+  const filter = $derived(pruneFilter(picked, items));
+  $effect(() => {
+    if (filter !== picked) picked = filter;
+  });
+  const filtering = $derived(isFiltering(filter));
+  const hasTags = $derived(items.some((i) => itemTags(i).length > 0));
+  const visible = $derived(filtering ? items.filter((i) => matchesTagFilter(i, filter)) : items);
 
   const set = $derived($columnSets.find((s) => s.id === collection.boardSetId));
   const isTodo = (i: InboxItem) => !!i.isTodo || i.type === 'todo';
@@ -36,11 +63,18 @@
   }
 </script>
 
+{#if hasTags}
+  <div class="filter">
+    <TagFilterBar {items} {filter} shown={visible.length} nouns={['item', 'items']} onchange={(next) => (picked = next)} />
+  </div>
+{/if}
 {#if items.length === 0}
   <p class="empty">Nothing in {collection.name} yet.</p>
+{:else if visible.length === 0}
+  <p class="empty">Nothing here matches.</p>
 {:else}
   <ul class="list">
-    {#each items as item (item.id)}
+    {#each visible as item (item.id)}
       {@const kind = kindOf(item.type)}
       {@const column = set ? set.columns.find((c) => c.id === columnOf(item, set)) : undefined}
       {@const note = linkNote(item)}
@@ -57,14 +91,18 @@
         {:else}
           <span class="glyph" style="--kc: {kind.color}" aria-hidden="true">{kind.label[0]}</span>
         {/if}
-        <button type="button" class="open" onclick={() => onselect(item)}>
-          <span class="head">
-            <span class="title">{item.title || 'Untitled'}</span>
-            <span class="kind">{isTodo(item) ? 'Todo' : kind.label}</span>
-          </span>
-          {#if note}<span class="note">{note}</span>{/if}
-          <TagChips tags={itemTags(item)} />
-        </button>
+        <div class="main">
+          <button type="button" class="open" onclick={() => onselect(item)}>
+            <span class="head">
+              <span class="title">{item.title || 'Untitled'}</span>
+              <span class="kind">{isTodo(item) ? 'Todo' : kind.label}</span>
+            </span>
+            {#if note}<span class="note">{note}</span>{/if}
+          </button>
+          <!-- Beside the open button, not inside it: each tag is its own
+               button that filters the list. -->
+          <TagChips tags={itemTags(item)} active={filter.tags} onpick={(tag) => (picked = toggleTag(filter, tag))} />
+        </div>
         {#if column}
           <span class="col"><span class="sw" style="background: {column.color}"></span>{column.name}</span>
         {/if}
@@ -129,8 +167,22 @@
     background: var(--success, #0f766e);
   }
 
-  .open {
+  .filter {
+    margin-bottom: 0.75rem;
+  }
+
+  /* The open button with the item's tags under it. */
+  .main {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+  }
+
+  .open {
+    align-self: stretch;
     min-width: 0;
     display: flex;
     flex-direction: column;
