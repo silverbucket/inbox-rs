@@ -3,7 +3,7 @@
   import { tick, untrack } from 'svelte';
   import { inview } from '../lib/actions';
   import { articleSearchText, loadArticleSearchText } from '../lib/article-copy';
-  import { isTodoLike, parseQuery, searchItemsWithTerms } from '../lib/search';
+  import { isClosed, isTodoLike, parseQuery, searchItemsWithTerms } from '../lib/search';
   import { collections, groups, items } from '../lib/stores';
   import InboxCard from './InboxCard.svelte';
   import TodoRow from './TodoRow.svelte';
@@ -64,13 +64,12 @@
   // the store, and mounting every card at once is what the paging avoids.
   // Each new query starts a fresh window from the top.
   const PAGE = 60;
-  let visibleCards = $state(PAGE);
-  let visibleTodos = $state(PAGE);
+  const firstPage = () => ({ todos: PAGE, cards: PAGE, closedTodos: PAGE, closedCards: PAGE });
+  let visible = $state(firstPage());
 
   function setText(next: string) {
     text = next;
-    visibleCards = PAGE;
-    visibleTodos = PAGE;
+    visible = firstPage();
     onquerychange(next);
     // Results replace the hint, so the page may only now be tall enough.
     if (fieldFocused) void tick().then(pinFieldToTop);
@@ -151,10 +150,19 @@
   const foundInArticle = $derived(
     new Set(results.filter((r) => r.inArticle).map((r) => r.item.id)),
   );
-  const todos = $derived(results.filter((r) => isTodoLike(r.item)).map((r) => r.item));
-  const cards = $derived(results.filter((r) => !isTodoLike(r.item)).map((r) => r.item));
-  const shownTodos = $derived(todos.slice(0, visibleTodos));
-  const shownCards = $derived(cards.slice(0, visibleCards));
+  // Completed todos and archived items still match, but they are rarely
+  // what a search is after: they wait in a fold below the live results.
+  const live = $derived(results.filter((r) => !isClosed(r.item)).map((r) => r.item));
+  const closed = $derived(results.filter((r) => isClosed(r.item)).map((r) => r.item));
+  const todos = $derived(live.filter(isTodoLike));
+  const cards = $derived(live.filter((item) => !isTodoLike(item)));
+  const closedTodos = $derived(closed.filter(isTodoLike));
+  const closedCards = $derived(closed.filter((item) => !isTodoLike(item)));
+
+  // Shut until asked for — unless nothing live matched, when the fold is
+  // all there is to show.
+  let closedToggled = $state<boolean | null>(null);
+  const closedExpanded = $derived(closedToggled ?? live.length === 0);
 
   function lookupCollection(id: string | undefined) {
     return id ? ($collections[id] ?? null) : null;
@@ -176,6 +184,71 @@
     return { label: 'Inbox' };
   }
 </script>
+
+{#snippet loadMore(key: keyof typeof visible, total: number)}
+  {#if visible[key] < total}
+    {#key visible[key]}
+      <div
+        class="load-sentinel"
+        aria-hidden="true"
+        use:inview={() => {
+          visible[key] = Math.min(visible[key] + PAGE, total);
+        }}
+      ></div>
+    {/key}
+  {/if}
+{/snippet}
+
+{#snippet todoRows(list: InboxItem[], key: keyof typeof visible)}
+  <ul class="todo-list" role="list">
+    {#each list.slice(0, visible[key]) as todo (todo.id)}
+      <TodoRow
+        {todo}
+        collection={lookupCollection(todo.collectionId)}
+        group={lookupGroup(todo.collectionId)}
+        readonly={!!todo.archived}
+        {onselect}
+      />
+    {/each}
+  </ul>
+  {@render loadMore(key, list.length)}
+{/snippet}
+
+{#snippet cardGrid(list: InboxItem[], key: keyof typeof visible)}
+  <div class="grid-wrap">
+    <div class="grid">
+      {#each list.slice(0, visible[key]) as item (item.id)}
+        {@const where = locationOf(item)}
+        {@const collectionId = where.collectionId}
+        <div class="result" class:archived={!!item.archived}>
+          <div class="result-where">
+            {#if collectionId}
+              <button
+                type="button"
+                class="where-chip where-link"
+                title="Open {where.label}"
+                onclick={() => onfocuscollection(collectionId)}
+              >
+                <span class="where-dot" style="background: {where.color || 'var(--accent)'}"></span>
+                {where.label}
+              </button>
+            {:else}
+              <span class="where-chip">{where.label}</span>
+            {/if}
+            {#if item.archived}
+              <span class="where-chip where-muted">Archived</span>
+            {/if}
+            {#if foundInArticle.has(item.id)}
+              <span class="where-chip where-muted">In the saved article</span>
+            {/if}
+          </div>
+          <InboxCard {item} {onselect} />
+        </div>
+      {/each}
+    </div>
+    {@render loadMore(key, list.length)}
+  </div>
+{/snippet}
 
 <div class="search-page" class:field-focused={fieldFocused}>
   <form bind:this={formEl} class="search-form" role="search" onsubmit={handleSubmit}>
@@ -233,77 +306,38 @@
     {#if todos.length > 0}
       <section class="result-section" aria-label="Matching todos">
         <h2 class="section-head">Todos <span class="section-count">{todos.length}</span></h2>
-        <ul class="todo-list" role="list">
-          {#each shownTodos as todo (todo.id)}
-            <TodoRow
-              {todo}
-              collection={lookupCollection(todo.collectionId)}
-              group={lookupGroup(todo.collectionId)}
-              readonly={!!todo.archived}
-              {onselect}
-            />
-          {/each}
-        </ul>
-        {#if visibleTodos < todos.length}
-          {#key visibleTodos}
-            <div
-              class="load-sentinel"
-              aria-hidden="true"
-              use:inview={() => {
-                visibleTodos = Math.min(visibleTodos + PAGE, todos.length);
-              }}
-            ></div>
-          {/key}
-        {/if}
+        {@render todoRows(todos, 'todos')}
       </section>
     {/if}
 
     {#if cards.length > 0}
       <section class="result-section" aria-label="Matching cards">
         <h2 class="section-head">Cards <span class="section-count">{cards.length}</span></h2>
-        <div class="grid-wrap">
-          <div class="grid">
-            {#each shownCards as item (item.id)}
-              {@const where = locationOf(item)}
-              {@const collectionId = where.collectionId}
-              <div class="result" class:archived={!!item.archived}>
-                <div class="result-where">
-                  {#if collectionId}
-                    <button
-                      type="button"
-                      class="where-chip where-link"
-                      title="Open {where.label}"
-                      onclick={() => onfocuscollection(collectionId)}
-                    >
-                      <span class="where-dot" style="background: {where.color || 'var(--accent)'}"></span>
-                      {where.label}
-                    </button>
-                  {:else}
-                    <span class="where-chip">{where.label}</span>
-                  {/if}
-                  {#if item.archived}
-                    <span class="where-chip where-muted">Archived</span>
-                  {/if}
-                  {#if foundInArticle.has(item.id)}
-                    <span class="where-chip where-muted">In the saved article</span>
-                  {/if}
-                </div>
-                <InboxCard {item} {onselect} />
-              </div>
-            {/each}
-          </div>
-          {#if visibleCards < cards.length}
-            {#key visibleCards}
-              <div
-                class="load-sentinel"
-                aria-hidden="true"
-                use:inview={() => {
-                  visibleCards = Math.min(visibleCards + PAGE, cards.length);
-                }}
-              ></div>
-            {/key}
+        {@render cardGrid(cards, 'cards')}
+      </section>
+    {/if}
+
+    {#if closed.length > 0}
+      <section class="closed-section" aria-label="Completed or archived matches">
+        <button
+          type="button"
+          class="closed-toggle"
+          aria-expanded={closedExpanded}
+          onclick={() => (closedToggled = !closedExpanded)}
+        >
+          <svg aria-hidden="true" class="chevron" class:open={closedExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+          {closed.length} completed or archived
+        </button>
+        {#if closedExpanded}
+          {#if closedTodos.length > 0}
+            {@render todoRows(closedTodos, 'closedTodos')}
           {/if}
-        </div>
+          {#if closedCards.length > 0}
+            {@render cardGrid(closedCards, 'closedCards')}
+          {/if}
+        {/if}
       </section>
     {/if}
     </div>
@@ -503,6 +537,52 @@
     background: var(--surface-tint);
     border-radius: 999px;
     padding: 0.05rem 0.5rem;
+  }
+
+  /* Same fold as the Todos page's "N completed". */
+  .closed-section {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed var(--border);
+  }
+
+  .closed-toggle {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-family: inherit;
+    padding: 0.35rem 0.5rem;
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    transition: color 150ms, background 150ms;
+  }
+
+  .closed-toggle:hover {
+    color: var(--text);
+    background: var(--surface-tint);
+  }
+
+  .closed-toggle:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 1px;
+  }
+
+  .chevron {
+    transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+    transform: rotate(-90deg);
+    flex-shrink: 0;
+  }
+
+  .chevron.open {
+    transform: rotate(0);
   }
 
   .todo-list {

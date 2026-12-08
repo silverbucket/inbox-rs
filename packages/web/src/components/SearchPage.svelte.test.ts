@@ -196,6 +196,67 @@ describe('SearchPage', () => {
     expect(chips).toEqual(['Inbox', 'Reading']);
   });
 
+  describe('completed and archived matches', () => {
+    const CLOSED: Record<string, InboxItem> = {
+      'todo-done': {
+        id: 'todo-done',
+        type: 'todo',
+        title: 'Install rust toolchain',
+        completed: true,
+        createdAt: '2026-01-05T00:00:00.000Z',
+      },
+      'note-archived': {
+        id: 'note-archived',
+        type: 'note',
+        title: 'Old rust meetup notes',
+        archived: true,
+        createdAt: '2026-01-04T00:00:00.000Z',
+      },
+    };
+
+    const fold = () =>
+      host.querySelector<HTMLButtonElement>('.closed-toggle') ?? undefined;
+
+    it('wait in a closed fold below the live results', () => {
+      w<Record<string, InboxItem>>(items).set({ ...ITEMS, ...CLOSED });
+      render({ query: 'rust' });
+
+      // Every match still counts, but only the live ones are listed.
+      expect(host.querySelector('.status-bar')?.textContent).toContain('5');
+      expect(host.textContent).toContain('Finish rust chapter four');
+      expect(host.textContent).toContain('Rust book notes');
+      expect(host.textContent).not.toContain('Install rust toolchain');
+      expect(host.textContent).not.toContain('Old rust meetup notes');
+      const counts = Array.from(host.querySelectorAll('.section-count')).map(
+        (c) => c.textContent,
+      );
+      expect(counts).toEqual(['1', '2']);
+
+      expect(fold()?.textContent).toContain('2 completed or archived');
+      expect(fold()?.getAttribute('aria-expanded')).toBe('false');
+      // Below both live sections.
+      const last = host.querySelector('.results')?.lastElementChild;
+      expect(last?.contains(fold() ?? null)).toBe(true);
+
+      fold()?.click();
+      flushSync();
+      expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent).toContain('Install rust toolchain');
+      expect(host.textContent).toContain('Old rust meetup notes');
+    });
+
+    it('show straight away when nothing live matches', () => {
+      w<Record<string, InboxItem>>(items).set({ ...ITEMS, ...CLOSED });
+      render({ query: 'toolchain' });
+      expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent).toContain('Install rust toolchain');
+
+      fold()?.click();
+      flushSync();
+      expect(host.textContent).not.toContain('Install rust toolchain');
+    });
+  });
+
   it('opens a result’s collection from its chip', () => {
     render({ query: 'programming' });
     const chip = host.querySelector<HTMLButtonElement>('.where-link');
