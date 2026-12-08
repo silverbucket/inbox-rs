@@ -17,6 +17,11 @@ export interface SearchResult {
   item: InboxItem;
   /** Higher is a better match. Only meaningful relative to other results. */
   score: number;
+  /**
+   * True when the card itself does not match and its saved article does:
+   * nothing on the card shows why it was found, so the page says so.
+   */
+  inArticle?: boolean;
 }
 
 /**
@@ -52,6 +57,9 @@ export function parseQuery(query: string): string[] {
 const TITLE_WEIGHT = 3;
 const TEXT_WEIGHT = 2;
 const URL_WEIGHT = 1;
+// A saved article is long: most words turn up in one somewhere. It counts
+// like a URL, so a card that is about the term outranks one that mentions it.
+const ARTICLE_WEIGHT = 1;
 // A term matching at the start of the title (or of a word in it) is a
 // stronger signal than one buried mid-word.
 const TITLE_WORD_START_BONUS = 1;
@@ -60,6 +68,8 @@ interface SearchFields {
   title: string;
   text: string[];
   url: string[];
+  /** The saved article's text, already normalized. */
+  article?: string;
 }
 
 /**
@@ -70,6 +80,7 @@ interface SearchFields {
 export function searchFields(
   item: InboxItem,
   collection?: Collection,
+  article?: string,
 ): SearchFields {
   // The union's optional fields differ per variant; a loose record keeps the
   // lookups readable without a per-type switch.
@@ -94,6 +105,7 @@ export function searchFields(
     title: normalize(item.title ?? ''),
     text: text.map(normalize),
     url: url.map(normalize),
+    article,
   };
 }
 
@@ -120,6 +132,9 @@ export function scoreFields(
     }
     if (best < URL_WEIGHT && fields.url.some((u) => u.includes(term))) {
       best = URL_WEIGHT;
+    }
+    if (best < ARTICLE_WEIGHT && fields.article?.includes(term)) {
+      best = ARTICLE_WEIGHT;
     }
     if (best === 0) return 0;
     total += best;
@@ -150,6 +165,8 @@ export function searchItemsWithTerms(
   items: Iterable<InboxItem>,
   terms: readonly string[],
   collections: Record<string, Collection> = {},
+  /** Saved article text by item id, normalized (see article-copy.ts). */
+  articles: Record<string, string> = {},
 ): SearchResult[] {
   if (terms.length === 0) return [];
 
@@ -158,8 +175,13 @@ export function searchItemsWithTerms(
     const collection = item.collectionId
       ? collections[item.collectionId]
       : undefined;
-    const score = scoreFields(searchFields(item, collection), terms);
-    if (score > 0) results.push({ item, score });
+    const fields = searchFields(item, collection, articles[item.id]);
+    const score = scoreFields(fields, terms);
+    if (score === 0) continue;
+    const inArticle =
+      !!fields.article &&
+      scoreFields({ ...fields, article: undefined }, terms) === 0;
+    results.push(inArticle ? { item, score, inArticle } : { item, score });
   }
 
   results.sort(

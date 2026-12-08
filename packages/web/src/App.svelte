@@ -17,6 +17,7 @@
     appConfig, setActiveGroupFilters,
   } from './lib/stores';
   import { initAlerts, setAlertOpenHandler } from './lib/alerts';
+  import { startArticleCatchUp } from './lib/article-copy';
   import { initCalendarSync } from './lib/calendar-sync';
   import { scheduleAutoTranscriptionDownload } from './lib/transcription-store';
   import { captureDetected, captureFile } from './lib/capture';
@@ -261,8 +262,13 @@
     // download. Never delays startup; see transcription-store.ts.
     scheduleAutoTranscriptionDownload();
 
+    // Links that arrive without their article (shared from a phone, saved
+    // by the extension's right-click menu) get it while the app is open.
+    const stopArticleCatchUp = startArticleCatchUp();
+
     return () => {
       window.removeEventListener('hashchange', syncRoute);
+      stopArticleCatchUp();
     };
   });
 

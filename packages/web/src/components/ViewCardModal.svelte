@@ -3,7 +3,8 @@
   import { tick } from 'svelte';
   import { noteToImage } from '../lib/build-item';
   import { clearCardDraft } from '../lib/card-draft';
-  import { enrichBookmark, linkNoteUrl, noteToBookmark } from '../lib/enrich';
+  import { fillNewBookmark } from '../lib/article-copy';
+  import { linkNoteUrl, noteToBookmark } from '../lib/enrich';
   import {
     collections,
     deleteItem,
@@ -97,15 +98,14 @@
   let articleTrigger: HTMLElement | null = null;
   const reading = $derived(showReader || articleText !== null);
 
-  function openArticle(text: CardText) {
+  function openArticle(text: CardText, trigger: HTMLElement | null) {
     // The article arrives after a load: if the card's own text was opened
     // meanwhile, it must not appear when that reading view closes.
     if (showReader) return;
     closeActions();
-    articleTrigger =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    // The button that asked, not whatever has focus now: the person may
+    // have tabbed on while the article loaded.
+    articleTrigger = trigger;
     articleText = text;
   }
 
@@ -335,7 +335,7 @@
       const updated = noteToBookmark(item, noteBookmarkUrl);
       clearCardDraft(item.id, localStorage);
       await storeItem(updated);
-      void enrichBookmark(updated).catch(() => {});
+      void fillNewBookmark(updated);
     } catch (error) {
       console.error('Failed to convert note to bookmark', error);
       showToast('Could not convert this note to a bookmark');

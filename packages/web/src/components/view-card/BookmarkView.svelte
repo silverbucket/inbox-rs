@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BookmarkItem } from '@inbox-rs/rs-module';
+  import { ArticleFetchError, type BookmarkItem } from '@inbox-rs/rs-module';
   import { convertBookmarkToImage } from '../../lib/bookmark-image';
   import {
     describeLinkPreviewError,
@@ -15,8 +15,22 @@
     replaceBookmarkImage,
     resolveSockethubEndpoint,
   } from '../../lib/enrich';
+  import {
+    articleBody,
+    articleFailureText,
+    articleFetches,
+    articleNotes,
+    canKeepArticles,
+    fetchBookmarkArticle,
+    keepBookmarkArticle,
+    removeBookmarkArticle,
+    storeBookmarkArticle,
+  } from '../../lib/article-copy';
   import { bookmarkImageSrc } from '../../lib/item-utils';
-  import { canDownloadImages } from '../../lib/link-metadata';
+  import {
+    canDownloadImages,
+    type FetchedArticle,
+  } from '../../lib/link-metadata';
   import {
     blobLoadFailures,
     blobUrls,
@@ -41,8 +55,14 @@
     titleId: string;
     showTitle?: boolean;
     beforeAction?: () => Promise<void>;
-    /** Opens the saved article in the reading view. */
-    onread?: (text: { title: string; body: string }) => void;
+    /**
+     * Opens the saved article in the reading view. `trigger` is the button
+     * that asked, for focus to return to.
+     */
+    onread?: (
+      text: { title: string; body: string },
+      trigger: HTMLElement | null,
+    ) => void;
   } = $props();
 
   let showLightbox = $state(false);
@@ -183,26 +203,31 @@
 
   // The saved article copy is a file of its own, read only when asked for.
   let articleState = $state<'' | 'loading' | 'failed'>('');
-  const articleSummary = $derived.by(() => {
-    const parts = ['Article text saved'];
-    if (item.articleWords) {
-      parts.push(`${item.articleWords.toLocaleString()} words`);
-    }
-    const saved = item.articleSavedAt ? new Date(item.articleSavedAt) : null;
-    if (saved && !Number.isNaN(saved.getTime())) {
-      parts.push(
-        saved.toLocaleDateString(undefined, {
+  const shortDate = (iso: string | undefined) => {
+    const date = iso ? new Date(iso) : null;
+    return date && !Number.isNaN(date.getTime())
+      ? date.toLocaleDateString(undefined, {
           day: 'numeric',
           month: 'short',
           year: 'numeric',
-        }),
-      );
-    }
-    return parts.join(' · ');
-  });
+        })
+      : '';
+  };
+  const articleSummary = $derived(
+    [
+      'Article text saved',
+      item.articleWords && `${item.articleWords.toLocaleString()} words`,
+      shortDate(item.articleSavedAt),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  );
+  // Where the text came from, when that is not the page as it is today.
+  const archivedOn = $derived(shortDate(item.articleArchivedAt));
 
-  async function readArticle() {
+  async function readArticle(event: MouseEvent) {
     if (!item.articlePath || !onread || articleState === 'loading') return;
+    const trigger = event.currentTarget as HTMLElement | null;
     articleState = 'loading';
     const text = await loadArticleText(item.articlePath);
     if (text === null) {
@@ -210,7 +235,121 @@
       return;
     }
     articleState = '';
-    onread({ title: item.title, body: text });
+    onread({ title: item.title, body: articleBody(text) }, trigger);
+  }
+
+  // Fetching a copy through the link preview service: offered where copies
+  // are wanted and that service can fetch articles.
+  let canFetchArticle = $state(false);
+  $effect(() => {
+    void $userSettings;
+    let current = true;
+    void canKeepArticles().then((can) => {
+      if (current) canFetchArticle = can;
+    });
+    return () => {
+      current = false;
+    };
+  });
+  const fetchingArticle = $derived($articleFetches.has(item.id));
+  // What the last attempt came to, while it is still about this address.
+  const articleNote = $derived.by(() => {
+    const noted = $articleNotes[item.id];
+    return noted && noted.url === item.url ? noted.state : null;
+  });
+  let articleOffline = $state(false);
+
+  async function saveArticle() {
+    try {
+      await beforeAction();
+    } catch {
+      return;
+    }
+    articleOffline = !navigator.onLine;
+    if (articleOffline) return;
+    // The outcome reaches the card through the bookmark itself, or through
+    // articleNotes when nothing was kept.
+    await keepBookmarkArticle(item, true).catch((e) => {
+      console.warn('Saving the article text failed:', item.url, e);
+    });
+  }
+
+  // A saved copy may be the only one left of a page that has changed or
+  // gone. Fetching it again never replaces it unasked: the new text is
+  // held here until the person picks.
+  let articleAction = $state<
+    '' | 'checking' | 'same' | 'failed' | 'replacing' | 'confirm-remove' | 'removing'
+  >('');
+  let articleActionError = $state('');
+  let articleOffer = $state<FetchedArticle | null>(null);
+  // An offer belongs to the address it was fetched for.
+  $effect(() => {
+    void offerUrl;
+    articleOffer = null;
+    articleAction = '';
+  });
+
+  async function checkArticle() {
+    try {
+      await beforeAction();
+    } catch {
+      return;
+    }
+    if (!item.articlePath) return;
+    articleAction = 'checking';
+    articleOffer = null;
+    articleActionError = '';
+    try {
+      const [fresh, saved] = await Promise.all([
+        fetchBookmarkArticle(item),
+        loadArticleText(item.articlePath),
+      ]);
+      if (!fresh) {
+        articleAction = 'failed';
+        articleActionError = navigator.onLine
+          ? 'The link preview service can’t fetch articles right now.'
+          : 'You’re offline — try again when connected.';
+      } else if (saved !== null && saved.trim() === fresh.markdown) {
+        articleAction = 'same';
+      } else {
+        articleOffer = fresh;
+        articleAction = '';
+      }
+    } catch (e) {
+      console.warn('Fetching the article again failed:', item.url, e);
+      articleAction = 'failed';
+      articleActionError =
+        e instanceof ArticleFetchError
+          ? articleFailureText(e.code)
+          : 'The article couldn’t be fetched.';
+    }
+  }
+
+  async function replaceArticle() {
+    const fresh = articleOffer;
+    if (!fresh) return;
+    articleAction = 'replacing';
+    try {
+      await storeBookmarkArticle(item, fresh, true);
+      articleOffer = null;
+      articleAction = '';
+    } catch (e) {
+      console.warn('Replacing the article text failed:', item.url, e);
+      articleAction = 'failed';
+      articleActionError = articleFailureText('storage');
+    }
+  }
+
+  async function removeArticle() {
+    articleAction = 'removing';
+    try {
+      await removeBookmarkArticle(item);
+      articleAction = '';
+    } catch (e) {
+      console.warn('Removing the article text failed:', item.url, e);
+      articleAction = 'failed';
+      articleActionError = 'The saved text couldn’t be removed.';
+    }
   }
 
   function getDomain(url: string): string {
@@ -427,6 +566,107 @@
           : 'You’re offline, and this article isn’t on this device yet.'}</span
       >
     {/if}
+    {#if archivedOn || item.articlePartial}
+      <p class="article-origin">
+        {#if archivedOn}
+          From an
+          {#if item.articleArchiveUrl}
+            <a href={item.articleArchiveUrl} target="_blank" rel="noopener noreferrer"
+              >archived copy</a
+            >
+          {:else}
+            archived copy
+          {/if}
+          of the page, captured {archivedOn}.
+        {/if}
+        {#if item.articlePartial}
+          The page says it is behind a paywall, so this may be only a preview.
+        {/if}
+      </p>
+    {/if}
+    <div class="article-tools" role="status">
+      {#if articleOffer}
+        <span class="status-text"
+          >The page{articleOffer.archived ? '’s archived copy' : ''} now has
+          {articleOffer.words.toLocaleString()} words{articleOffer.partial
+            ? ', and says it is behind a paywall'
+            : ''}. Your saved text stays unless you replace it.</span
+        >
+        <button
+          type="button"
+          class="btn-link"
+          onclick={() => (articleOffer = null)}>Keep saved text</button
+        >
+        <button type="button" class="btn-link" onclick={replaceArticle}
+          >Replace</button
+        >
+      {:else if articleAction === 'checking'}
+        <span class="status-text">Fetching the article…</span>
+      {:else if articleAction === 'replacing'}
+        <span class="status-text">Replacing the saved text…</span>
+      {:else if articleAction === 'removing'}
+        <span class="status-text">Removing the saved text…</span>
+      {:else if articleAction === 'confirm-remove'}
+        <span class="status-text"
+          >Remove the saved text? The link itself stays.</span
+        >
+        <button
+          type="button"
+          class="btn-link"
+          onclick={() => (articleAction = '')}>Keep</button
+        >
+        <button type="button" class="btn-link danger-link" onclick={removeArticle}
+          >Remove</button
+        >
+      {:else}
+        {#if articleAction === 'same'}
+          <span class="status-text">The page’s text has not changed.</span>
+        {:else if articleAction === 'failed'}
+          <span class="status-text error-text">{articleActionError}</span>
+        {/if}
+        {#if canFetchArticle}
+          <button type="button" class="btn-link" onclick={checkArticle}
+            >Fetch again</button
+          >
+        {/if}
+        <button
+          type="button"
+          class="btn-link"
+          onclick={() => (articleAction = 'confirm-remove')}
+          >Remove saved text</button
+        >
+      {/if}
+    </div>
+  </div>
+{:else if !item.articlePath && canFetchArticle}
+  <div class="article-copy" role="status" aria-label="Article text">
+    {#if fetchingArticle}
+      <span class="status-text">Fetching the article…</span>
+    {:else if articleOffline}
+      <span class="status-text">You’re offline — try again when connected.</span>
+      <button type="button" class="btn-link" onclick={saveArticle}
+        >Try again</button
+      >
+    {:else if articleNote === 'unsure'}
+      <span class="status-text"
+        >No article text saved: this page doesn’t read as an article.</span
+      >
+      <button type="button" class="btn-link" onclick={saveArticle}
+        >Save its text anyway</button
+      >
+    {:else if articleNote}
+      <span class="status-text"
+        >No article text saved. {articleFailureText(articleNote)}</span
+      >
+      <button type="button" class="btn-link" onclick={saveArticle}
+        >Try again</button
+      >
+    {:else}
+      <span class="status-text">No article text saved</span>
+      <button type="button" class="btn-link" onclick={saveArticle}
+        >Save article text</button
+      >
+    {/if}
   </div>
 {/if}
 
@@ -468,8 +708,30 @@
     margin-bottom: 0.75rem;
   }
 
-  .image-copy .btn-link {
+  .image-copy .btn-link,
+  .article-copy .btn-link {
     margin: 0;
+  }
+
+  /* Where the text came from, and what can be done with it, each on a
+     line of their own under the summary. */
+  .article-origin,
+  .article-tools {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .article-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.9rem;
+  }
+
+  .danger-link {
+    color: var(--danger-text);
   }
 
   .image-offer {

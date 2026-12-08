@@ -43,6 +43,26 @@ describe('inbox text files', () => {
     expect(await inbox.getTextFile('files/missing.md')).toBeUndefined();
   });
 
+  it("falls back to this device's copy when the freshness check fails", async () => {
+    const getFile = vi.fn(async (_path: string, maxAge?: false | number) => {
+      if (maxAge !== false) throw new Error('request failed');
+      return { data: TEXT };
+    });
+    const inbox = InboxModule.builder({
+      declareType: () => undefined,
+      getFile,
+    } as unknown as Parameters<typeof InboxModule.builder>[0]).exports;
+    expect(await inbox.getTextFile('files/a.article.md')).toBe(TEXT);
+    expect(getFile).toHaveBeenLastCalledWith('files/a.article.md', false);
+  });
+
+  it("reads only this device's copy when asked to", async () => {
+    const { inbox, client } = inboxReturning(TEXT);
+    expect(await inbox.getTextFile('files/a.article.md', true)).toBe(TEXT);
+    expect(client.getFile).toHaveBeenCalledTimes(1);
+    expect(client.getFile).toHaveBeenCalledWith('files/a.article.md', false);
+  });
+
   it('stores a file under the path and type given', async () => {
     const { inbox, client } = inboxReturning(undefined);
     const bytes = new TextEncoder().encode(TEXT).buffer as ArrayBuffer;

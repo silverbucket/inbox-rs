@@ -240,6 +240,60 @@ describe('searchItems', () => {
   });
 });
 
+describe('saved article text', () => {
+  const bookmark = (id: string, title: string): InboxItem => ({
+    id,
+    type: 'bookmark',
+    title,
+    // Nothing in the address a query below could match.
+    url: `https://example.com/p/${id.length}`,
+    createdAt: '2026-03-01T00:00:00.000Z',
+  });
+  const items = [
+    bookmark('ferry', 'The slow way across'),
+    bookmark('skipper', 'Interview with a skipper'),
+    bookmark('other', 'Gardening'),
+  ];
+  // As article-copy.ts holds it: normalized, by item id.
+  const articles = {
+    ferry: 'the ferry leaves at seven, says the skipper',
+    other: 'tomatoes',
+  };
+
+  it('finds a card by a word that only its saved article has, and says so', () => {
+    const results = searchItemsWithTerms(items, ['ferry'], {}, articles);
+    expect(results).toEqual([{ item: items[0], score: 1, inArticle: true }]);
+  });
+
+  it('ranks a card that is about the term above one whose article mentions it', () => {
+    const results = searchItemsWithTerms(items, ['skipper'], {}, articles);
+    expect(results.map((r) => r.item.id)).toEqual(['skipper', 'ferry']);
+    expect(results[0].inArticle).toBeUndefined();
+    expect(results[1].inArticle).toBe(true);
+  });
+
+  it('does not credit the article when the card matches on its own', () => {
+    const [result] = searchItemsWithTerms(items, ['slow'], {}, articles);
+    expect(result.item.id).toBe('ferry');
+    expect(result.inArticle).toBeUndefined();
+  });
+
+  it('lets one term match the card and another the article', () => {
+    const results = searchItemsWithTerms(
+      items,
+      ['slow', 'seven'],
+      {},
+      articles,
+    );
+    expect(results.map((r) => r.item.id)).toEqual(['ferry']);
+    expect(results[0].inArticle).toBe(true);
+  });
+
+  it('searches without article text exactly as before', () => {
+    expect(searchItemsWithTerms(items, ['ferry'])).toEqual([]);
+  });
+});
+
 describe('isTodoLike', () => {
   it('covers both todo types and flagged references', () => {
     expect(isTodoLike(note('a', 'x'))).toBe(false);

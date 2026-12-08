@@ -19,10 +19,12 @@ const { storeItem, moveItemToCollection, collections } = vi.hoisted(() => {
 });
 vi.mock('./stores', () => ({ storeItem, moveItemToCollection, collections }));
 
-const { enrichBookmark } = vi.hoisted(() => ({
-  enrichBookmark: vi.fn().mockResolvedValue('updated'),
+// The follow-up for a new bookmark (its preview, then its article) lives
+// in article-copy.ts and never rejects; see its own tests.
+const { fillNewBookmark } = vi.hoisted(() => ({
+  fillNewBookmark: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('./enrich', () => ({ enrichBookmark }));
+vi.mock('./article-copy', () => ({ fillNewBookmark }));
 
 import { captureDetected, captureFile, downloadDirectImage } from './capture';
 
@@ -66,7 +68,7 @@ describe('captureDetected', () => {
       sourceUrl: url,
     });
     expect(storeItem.mock.calls[0][1]).toBeInstanceOf(ArrayBuffer);
-    expect(enrichBookmark).not.toHaveBeenCalled();
+    expect(fillNewBookmark).not.toHaveBeenCalled();
   });
 
   it('normalizes an uppercase image MIME type', async () => {
@@ -160,17 +162,17 @@ describe('captureDetected', () => {
       sourceUrl: url,
     });
     expect(res?.item).not.toHaveProperty('filePath');
-    expect(enrichBookmark).not.toHaveBeenCalled();
+    expect(fillNewBookmark).not.toHaveBeenCalled();
   });
 
-  it('kicks off background metadata enrichment for bookmarks', async () => {
+  it('fetches the preview and the article of a new bookmark in the background', async () => {
     const res = await captureDetected('https://example.com');
-    expect(enrichBookmark).toHaveBeenCalledOnce();
-    expect(enrichBookmark).toHaveBeenCalledWith(res?.item);
+    expect(fillNewBookmark).toHaveBeenCalledOnce();
+    expect(fillNewBookmark).toHaveBeenCalledWith(res?.item);
   });
 
-  it('does not swallow the capture when enrichment fails', async () => {
-    enrichBookmark.mockRejectedValueOnce(new Error('metadata server down'));
+  it('does not wait for that before reporting the capture', async () => {
+    fillNewBookmark.mockReturnValueOnce(new Promise(() => {}));
     const res = await captureDetected('https://example.com');
     expect(res?.item.type).toBe('bookmark');
     expect(storeItem).toHaveBeenCalledOnce();
@@ -178,7 +180,7 @@ describe('captureDetected', () => {
 
   it('does not attempt enrichment for notes', async () => {
     await captureDetected('remember the milk');
-    expect(enrichBookmark).not.toHaveBeenCalled();
+    expect(fillNewBookmark).not.toHaveBeenCalled();
   });
 
   it('stores a note for text, preserving the body', async () => {

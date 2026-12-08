@@ -377,3 +377,162 @@ export async function downloadLinkImage(
   }
   throw new ImageDownloadError('unknown', 'Media server sent no image');
 }
+
+const ARTICLE_CONTEXT = [
+  'https://www.w3.org/ns/activitystreams',
+  'https://sockethub.org/ns/context/v1.jsonld',
+  'https://sockethub.org/ns/context/platform/article/v1.jsonld',
+];
+
+/** Sockethub's fixed failure codes for an article fetch. */
+const ARTICLE_FETCH_CODES = [
+  'invalid-url',
+  'not-found',
+  'origin-refused',
+  'origin-error',
+  'timeout',
+  'too-large',
+  'not-html',
+  'no-article',
+  'fetch-failed',
+] as const;
+
+/** Why an article could not be fetched; `unknown` is any other failure. */
+export type ArticleFetchCode = (typeof ARTICLE_FETCH_CODES)[number] | 'unknown';
+
+export class ArticleFetchError extends Error {
+  readonly code: ArticleFetchCode;
+  constructor(code: ArticleFetchCode, message: string) {
+    super(message);
+    this.name = 'ArticleFetchError';
+    this.code = code;
+  }
+}
+
+/** A page's article, as Sockethub's `article` platform extracted it. */
+export interface FetchedArticle {
+  /** The page's URL after redirects. */
+  url: string;
+  title: string;
+  /** The article as markdown, starting with its title as a `#` heading. */
+  markdown: string;
+  words: number;
+  /**
+   * `high` when the page reads as one article. `low` is any other page
+   * with text (a listing, a stub): worth keeping only when asked for.
+   */
+  confidence: 'high' | 'low';
+  /** Set when the text is a Wayback Machine snapshot, not the live page. */
+  archived?: { url: string; time: string };
+  /** The page says it is paywalled, so the text may be only its preview. */
+  partial: boolean;
+}
+
+/** True when this Sockethub server can extract articles for its clients. */
+export function supportsArticleFetch(info: SockethubInfo | null): boolean {
+  return !!info?.platforms.some((platform) => platform.id === 'article');
+}
+
+/**
+ * Control characters have no place in text, and one of them makes
+ * remoteStorage clients treat the stored file as binary.
+ */
+const CONTROL_CHARACTERS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+
+function articleFetchError(message: string): ArticleFetchError {
+  const code = /^(?:Error: )?article fetch failed \(([a-z-]+)\)/.exec(
+    message,
+  )?.[1];
+  return new ArticleFetchError(
+    (ARTICLE_FETCH_CODES as readonly string[]).includes(code ?? '')
+      ? (code as ArticleFetchCode)
+      : 'unknown',
+    message,
+  );
+}
+
+function asArchived(value: unknown): FetchedArticle['archived'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const archived = value as Record<string, unknown>;
+  const url = asHttpUrl(asNonEmptyString(archived.url));
+  const time = asIsoDate(archived.time);
+  return url && time ? { url, time } : undefined;
+}
+
+/**
+ * Fetch a page's article through Sockethub's `article` platform, which a
+ * web page cannot do itself: it cannot read another site's page. With
+ * `archive` (the default) a page that cannot be read is looked up in the
+ * Wayback Machine instead. Rejects with an {@link ArticleFetchError} when
+ * Sockethub reports a failure.
+ */
+export async function fetchArticle(
+  url: string,
+  endpoint: string = DEFAULT_SOCKETHUB_ENDPOINT,
+  signal: AbortSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  archive = true,
+): Promise<FetchedArticle> {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Request-Id': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      '@context': ARTICLE_CONTEXT,
+      type: 'fetch',
+      actor: { id: url, type: 'website' },
+      object: { type: 'article', archive },
+    }),
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Article server responded with ${response.status}`);
+  }
+
+  const text = await response.text();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const result = payload as Record<string, unknown>;
+    if (typeof result.error === 'string' && result.error) {
+      throw articleFetchError(result.error);
+    }
+    const object = (result.object ?? {}) as Record<string, unknown>;
+    const markdown =
+      typeof object.content === 'string'
+        ? object.content.replace(CONTROL_CHARACTERS, '').trim()
+        : '';
+    // An archived copy without its snapshot is not one: where the text
+    // came from is part of what the person is told.
+    const archived = asArchived(object.archived);
+    if (
+      object.type !== 'article' ||
+      !markdown ||
+      (object.source === 'archive' && !archived)
+    ) {
+      break;
+    }
+    return {
+      url: asHttpUrl(asNonEmptyString(object.url)) ?? url,
+      title: asNonEmptyString(object.title) ?? '',
+      markdown,
+      words:
+        typeof object.wordCount === 'number' && object.wordCount >= 0
+          ? Math.round(object.wordCount)
+          : 0,
+      // Anything but an explicit `high` is treated as not vouched for.
+      confidence: object.confidence === 'high' ? 'high' : 'low',
+      ...(object.source === 'archive' && archived ? { archived } : {}),
+      partial: object.partial === true,
+    };
+  }
+  throw new ArticleFetchError('unknown', 'Article server sent no article');
+}

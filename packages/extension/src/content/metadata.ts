@@ -219,15 +219,17 @@ const MAX_PAGE_HTML_CHARS = 5_000_000;
 
 /**
  * The page as it stands now, for the popup to find the article in. Asked
- * for only when the user saves the page.
+ * for only when the user saves the page. `url` is this document's address
+ * at that moment: the tab may have moved on since the popup opened, and
+ * the popup must not attach another page's text to the one being saved.
  */
-function getPageHtml(): { html: string; baseUrl: string } | null {
+function getPageHtml(): { html: string; baseUrl: string; url: string } | null {
   if (!/^(?:text\/html|application\/xhtml\+xml)$/.test(document.contentType)) {
     return null;
   }
   const html = document.documentElement.outerHTML;
   if (html.length > MAX_PAGE_HTML_CHARS) return null;
-  return { html, baseUrl: document.baseURI };
+  return { html, baseUrl: document.baseURI, url: location.href };
 }
 
 // Listen for messages from the background/popup

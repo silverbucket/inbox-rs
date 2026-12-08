@@ -25,7 +25,11 @@ import type {
   NoteItem,
   TodoItem,
 } from '@inbox-rs/rs-module';
-import { applySchedule, noteTitleFromBody } from '@inbox-rs/rs-module';
+import {
+  applySchedule,
+  articleCopyOf,
+  noteTitleFromBody,
+} from '@inbox-rs/rs-module';
 import { type BuildItemResult, getFileExtension } from './add-entry-modal';
 import { isCalendarFile, parseIcs } from './ics';
 import { generateThumbnail, THUMB_MIME_TYPE } from './thumbnail';
@@ -118,9 +122,12 @@ export function buildBookmarkItem(
     // The saved article copy is a file the bookmark points at: an edit that
     // dropped the pointer would orphan the file and lose the article.
     if (ctx.editItem.articlePath) {
-      bookmark.articlePath = ctx.editItem.articlePath;
-      bookmark.articleWords = ctx.editItem.articleWords;
-      bookmark.articleSavedAt = ctx.editItem.articleSavedAt;
+      Object.assign(bookmark, articleCopyOf(ctx.editItem));
+    }
+    // "Looked, and kept nothing" is about one page: a new address is a
+    // page nobody has looked at.
+    if (ctx.editItem.articleChecked && ctx.editItem.url === bookmark.url) {
+      bookmark.articleChecked = ctx.editItem.articleChecked;
     }
   }
   return { item: preserveCollection(ctx, bookmark) };

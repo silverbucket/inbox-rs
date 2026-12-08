@@ -130,6 +130,7 @@ import {
   triageToTodo,
   updateConfig,
   updateItem,
+  updateUserSettings,
   userAddress,
   userSettings,
   visibleGroupedCollections,
@@ -3807,5 +3808,109 @@ describe('storeItem write ordering', () => {
     await expect(first).rejects.toThrow('boom');
     await expect(second).resolves.toBeUndefined();
     expect(get(items).fail).toMatchObject({ title: 'B' });
+  });
+});
+
+describe('updateUserSettings', () => {
+  const inbox = mockInbox as typeof mockInbox & {
+    setUserSettings: ReturnType<typeof vi.fn>;
+  };
+  /** One pending write per call, settled by hand in any order. */
+  function pendingWrites() {
+    const writes: Array<{ resolve: () => void; reject: (e: Error) => void }> =
+      [];
+    inbox.setUserSettings = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          writes.push({ resolve, reject });
+        }),
+    );
+    return writes;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // What storage holds: the switch is on.
+    emitModuleChange({
+      relativePath: 'config/user',
+      newValue: { saveArticleText: undefined, theme: 'dark' },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    emitModuleChange({ relativePath: 'config/user', newValue: {} });
+  });
+
+  it('keeps a saved change', async () => {
+    const writes = pendingWrites();
+    const saving = updateUserSettings({ saveArticleText: false });
+    expect(get(userSettings).saveArticleText).toBe(false);
+    writes[0].resolve();
+    await saving;
+    expect(get(userSettings).saveArticleText).toBe(false);
+  });
+
+  it('shows the stored value again after a failed change', async () => {
+    const writes = pendingWrites();
+    const saving = updateUserSettings({ saveArticleText: false });
+    writes[0].reject(new Error('offline'));
+    await expect(saving).rejects.toThrow('offline');
+    expect(get(userSettings)).toEqual({
+      saveArticleText: undefined,
+      theme: 'dark',
+    });
+  });
+
+  it('two quick changes that both fail leave the stored value, in either order', async () => {
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const writes = pendingWrites();
+      const off = updateUserSettings({ saveArticleText: false });
+      const on = updateUserSettings({ saveArticleText: undefined });
+      for (const index of order) writes[index].reject(new Error('offline'));
+      await expect(off).rejects.toThrow();
+      await expect(on).rejects.toThrow();
+      // Before the fix, the second call rolled back to the first call's
+      // unsaved "off": the switch showed off while storage said on.
+      expect(get(userSettings).saveArticleText).toBeUndefined();
+    }
+  });
+
+  it('shows what the surviving write stored when only one of two fails', async () => {
+    const writes = pendingWrites();
+    const off = updateUserSettings({ saveArticleText: false });
+    const theme = updateUserSettings({ theme: 'light' } as never);
+    // The later write fails first; the earlier one then succeeds, so
+    // storage holds exactly what the earlier one wrote.
+    writes[1].reject(new Error('offline'));
+    await expect(theme).rejects.toThrow();
+    writes[0].resolve();
+    await off;
+    expect(get(userSettings)).toEqual({
+      saveArticleText: false,
+      theme: 'dark',
+    });
+  });
+
+  it('does not roll back while a later write may still save what is shown', async () => {
+    const writes = pendingWrites();
+    const off = updateUserSettings({ saveArticleText: false });
+    const theme = updateUserSettings({ theme: 'light' } as never);
+    writes[0].reject(new Error('offline'));
+    await expect(off).rejects.toThrow();
+    expect(get(userSettings)).toEqual({
+      saveArticleText: false,
+      theme: 'light',
+    });
+    writes[1].resolve();
+    await theme;
+    // The second write stored the whole settings object as shown.
+    expect(get(userSettings)).toEqual({
+      saveArticleText: false,
+      theme: 'light',
+    });
   });
 });

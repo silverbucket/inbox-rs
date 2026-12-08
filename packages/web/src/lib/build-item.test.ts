@@ -82,6 +82,57 @@ describe('buildBookmarkItem', () => {
     });
   });
 
+  it('keeps everything said about the article copy, such as where it came from', () => {
+    const editItem: BookmarkItem = {
+      id: 'bm-2',
+      type: 'bookmark',
+      title: 'Old title',
+      url: 'https://example.com/a-post',
+      articlePath: 'files/bm-2.article.md',
+      articleWords: 900,
+      articleSavedAt: '2026-12-01T10:00:00.000Z',
+      articleArchivedAt: '2024-03-01T09:00:00Z',
+      articleArchiveUrl: 'https://web.archive.org/web/2024/x',
+      articlePartial: true,
+      createdAt: '2026-12-01T10:00:00.000Z',
+    };
+    const { item } = buildBookmarkItem(
+      { id: editItem.id, createdAt: editItem.createdAt, editItem },
+      { url: editItem.url, title: 'New title', description: '' },
+    );
+    expect(item).toMatchObject({
+      articleArchivedAt: '2024-03-01T09:00:00Z',
+      articleArchiveUrl: 'https://web.archive.org/web/2024/x',
+      articlePartial: true,
+    });
+  });
+
+  it('remembers that a page had no article only while the address is the same', () => {
+    const editItem: BookmarkItem = {
+      id: 'bm-3',
+      type: 'bookmark',
+      title: 'A listing',
+      url: 'https://example.com/',
+      articleChecked: '2026-12-01T10:00:00.000Z',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    };
+    const ctx3 = { id: editItem.id, createdAt: editItem.createdAt, editItem };
+    expect(
+      buildBookmarkItem(ctx3, {
+        url: editItem.url,
+        title: 'Renamed',
+        description: '',
+      }).item,
+    ).toHaveProperty('articleChecked', '2026-12-01T10:00:00.000Z');
+    expect(
+      buildBookmarkItem(ctx3, {
+        url: 'https://example.com/a-post',
+        title: 'Renamed',
+        description: '',
+      }).item,
+    ).not.toHaveProperty('articleChecked');
+  });
+
   it('uses the provided title when present and trims empty descriptions', () => {
     const result = buildBookmarkItem(ctx(), {
       url: 'https://example.com',

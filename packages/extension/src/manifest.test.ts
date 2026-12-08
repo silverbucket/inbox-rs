@@ -106,10 +106,13 @@ describe('firefox-specific manifest invariants', () => {
     expect(settings?.gecko_android?.strict_min_version).toBe('142.0');
   });
 
-  it('declares browsing activity because Save Page sends URLs to the preview relay', () => {
+  it('declares what leaves the browser: the address of a saved page, and text from it', () => {
+    // browsingActivity: Save Page sends the page's address to the preview
+    // relay. websiteContent: the article text, a selection or a tweet's
+    // text is uploaded to the user's own storage.
     expect(
       firefoxManifest.browser_specific_settings?.gecko
         ?.data_collection_permissions?.required,
-    ).toEqual(['browsingActivity']);
+    ).toEqual(['browsingActivity', 'websiteContent']);
   });
 });

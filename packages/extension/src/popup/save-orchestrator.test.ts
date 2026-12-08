@@ -25,7 +25,7 @@ vi.mock('webextension-polyfill', () => ({
 vi.stubGlobal('fetch', mockFetch);
 
 import { DirectRS } from '../lib/rs';
-import { runSaveNote, runSavePage } from './save-orchestrator';
+import { runSaveNote, runSavePage, runSavePageText } from './save-orchestrator';
 
 function makeRS(): DirectRS {
   return new DirectRS({
@@ -424,6 +424,33 @@ describe('runSavePage article copy', () => {
     expect(result).toEqual({ ok: true, articleWords: 512 });
   });
 
+  it('hands back the bookmark whose page was turned down, for the popup to offer its text', async () => {
+    const result = await runSavePage({
+      rs: makeRS(),
+      ...basePageParams,
+      readArticle: async () => null,
+    });
+    expect(result).toEqual({
+      ok: true,
+      textDeclined: expect.objectContaining({
+        id: 'page-uuid-1',
+        url: basePageParams.pageUrl,
+        articleChecked: '2026-01-01T00:00:00.000Z',
+      }),
+    });
+  });
+
+  it('makes no offer when the page could not be read at all', async () => {
+    const result = await runSavePage({
+      rs: makeRS(),
+      ...basePageParams,
+      readArticle: async () => {
+        throw new Error('Receiving end does not exist');
+      },
+    });
+    expect(result).toEqual({ ok: true });
+  });
+
   it('never reads the article of a direct image page', async () => {
     mockSendMessage.mockResolvedValue({ ok: true, mimeType: 'image/png' });
     const readArticle = vi.fn(async () => null);
@@ -436,5 +463,53 @@ describe('runSavePage article copy', () => {
     });
     expect(result).toEqual({ ok: true });
     expect(readArticle).not.toHaveBeenCalled();
+  });
+});
+
+describe('runSavePageText', () => {
+  const bookmark = {
+    id: 'page-uuid-1',
+    type: 'bookmark' as const,
+    title: 'A listing',
+    url: 'https://example.com/',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const text = { title: 'A listing', markdown: 'Some text.', words: 80 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => bookmark,
+    });
+  });
+
+  it('reports how many words were kept', async () => {
+    await expect(
+      runSavePageText({ rs: makeRS(), bookmark, readText: async () => text }),
+    ).resolves.toEqual({ ok: true, words: 80 });
+  });
+
+  it('says so when the page has no text to keep', async () => {
+    await expect(
+      runSavePageText({ rs: makeRS(), bookmark, readText: async () => null }),
+    ).resolves.toEqual({ ok: false, error: 'This page has no text to keep' });
+  });
+
+  it('turns a failure into a result instead of throwing', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 507 });
+    await expect(
+      runSavePageText({ rs: makeRS(), bookmark, readText: async () => text }),
+    ).resolves.toEqual({ ok: false, error: 'Get failed: 507' });
+    await expect(
+      runSavePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => {
+          throw new Error('Receiving end does not exist');
+        },
+      }),
+    ).resolves.toEqual({ ok: false, error: 'Receiving end does not exist' });
   });
 });

@@ -2,6 +2,7 @@
   import type { InboxItem } from '@inbox-rs/rs-module';
   import { tick, untrack } from 'svelte';
   import { inview } from '../lib/actions';
+  import { articleSearchText, loadArticleSearchText } from '../lib/article-copy';
   import { isTodoLike, parseQuery, searchItemsWithTerms } from '../lib/search';
   import { collections, groups, items } from '../lib/stores';
   import InboxCard from './InboxCard.svelte';
@@ -122,8 +123,33 @@
 
   const terms = $derived(parseQuery(text));
   const hasTerms = $derived(terms.length > 0);
+  // Saved articles are files of their own, read once search is open and
+  // again when a copy is added or replaced.
+  const articleCopies = $derived(
+    Object.values($items)
+      .map((item) =>
+        item.type === 'bookmark' && item.articlePath
+          ? `${item.id}|${item.articleSavedAt ?? ''}`
+          : '',
+      )
+      .filter(Boolean)
+      .join('\n'),
+  );
+  $effect(() => {
+    void articleCopies;
+    void loadArticleSearchText();
+  });
+
   const results = $derived(
-    searchItemsWithTerms(Object.values($items), terms, $collections),
+    searchItemsWithTerms(
+      Object.values($items),
+      terms,
+      $collections,
+      $articleSearchText,
+    ),
+  );
+  const foundInArticle = $derived(
+    new Set(results.filter((r) => r.inArticle).map((r) => r.item.id)),
   );
   const todos = $derived(results.filter((r) => isTodoLike(r.item)).map((r) => r.item));
   const cards = $derived(results.filter((r) => !isTodoLike(r.item)).map((r) => r.item));
@@ -188,8 +214,8 @@
 
   {#if !hasTerms}
     <p class="page-hint">
-      Searches titles, notes, links, transcripts, senders and collection names
-      across your inbox, todos and collections. Wrap words in quotes to match a phrase.
+      Searches titles, notes, links, saved articles, transcripts, senders and
+      collection names across your inbox, todos and collections. Wrap words in quotes to match a phrase.
     </p>
   {:else if results.length === 0}
     <div class="empty-state" role="status">
@@ -257,6 +283,9 @@
                   {/if}
                   {#if item.archived}
                     <span class="where-chip where-muted">Archived</span>
+                  {/if}
+                  {#if foundInArticle.has(item.id)}
+                    <span class="where-chip where-muted">In the saved article</span>
                   {/if}
                 </div>
                 <InboxCard {item} {onselect} />

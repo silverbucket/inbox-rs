@@ -1,5 +1,5 @@
 <script lang="ts">
- import {bulkEnrichProgress,bulkImageProgress,enrichAllBookmarks,imageCopyCandidates,removeStoredImageCopies,saveAllBookmarkImages,storedCopyCandidates,LOCAL_KEEP_LINK_IMAGES_KEY,LOCAL_LINK_PREVIEWS_KEY,linkNoteUrl,resolveSockethubEndpoint} from '../../lib/enrich'; import {canDownloadImages} from '../../lib/link-metadata'; import {connected,items,userSettings,updateUserSettings} from '../../lib/stores'; import {isSavedLink,needsLinkPreview} from '../../lib/enrich'; import {showToast} from '../../lib/toast';
+ import {bulkEnrichProgress,bulkImageProgress,enrichAllBookmarks,imageCopyCandidates,removeStoredImageCopies,saveAllBookmarkImages,storedCopyCandidates,LOCAL_KEEP_LINK_IMAGES_KEY,LOCAL_LINK_PREVIEWS_KEY,linkNoteUrl,resolveSockethubEndpoint} from '../../lib/enrich'; import {canDownloadImages,canFetchArticles as canFetchArticlesFrom} from '../../lib/link-metadata'; import {articleCandidates,bulkArticleProgress,saveAllBookmarkArticles} from '../../lib/article-copy'; import {connected,items,userSettings,updateUserSettings} from '../../lib/stores'; import {isSavedLink,needsLinkPreview} from '../../lib/enrich'; import {showToast} from '../../lib/toast';
  const read=(k:string)=>{try{return localStorage.getItem(k)}catch{return null}}; const write=(k:string,v:string)=>{try{localStorage.setItem(k,v)}catch{}}; let localOn=$state(read(LOCAL_LINK_PREVIEWS_KEY)!=='false'); const on=$derived($userSettings.linkPreviews!==false&&localOn); const missingLinks=$derived(Object.values($items).filter(needsLinkPreview)); const missing=$derived(missingLinks.length); const total=$derived(Object.values($items).filter(isSavedLink).length);
  function toggle(v:boolean){localOn=v;write(LOCAL_LINK_PREVIEWS_KEY,String(v));if($connected)void updateUserSettings({linkPreviews:v?undefined:false})} function fetchAll(){void enrichAllBookmarks().then(r=>r&&showToast(`Updated ${r.updated} of ${r.total} bookmarks${r.failed?` — ${r.failed} failed`:''}`)).catch(()=>showToast('Failed to fetch link previews'))} async function copyMissingUrls(){const urls=missingLinks.map(item=>item.type==='bookmark'?item.url:linkNoteUrl(item)).filter((url):url is string=>!!url).map(url=>url.replace(/[\r\n]/g,''));if(!urls.length){showToast('No URLs to copy');return}try{await navigator.clipboard.writeText(urls.join('\n'));showToast(`Copied ${urls.length} URLs`)}catch{showToast('Could not copy URLs')}}
  // Keeping a copy of each preview image: on unless turned off, and only
@@ -34,12 +34,40 @@
      .catch(() => showToast('Failed to remove stored copies'));
  }
  // The text of a saved article, kept with its bookmark. On unless turned
- // off. The browser extension reads this when it saves a page.
+ // off. The browser extension reads this when it saves a page; for a link
+ // saved any other way the text is fetched by the link preview service,
+ // when that service can and link previews are on.
  const keepArticles = $derived($userSettings.saveArticleText !== false);
  function toggleArticles(v: boolean) {
    void updateUserSettings({ saveArticleText: v ? undefined : false }).catch(
      () => showToast('Could not save the setting'),
    );
+ }
+ let canFetchArticles = $state(false);
+ $effect(() => {
+   void $userSettings.sockethubUrl;
+   let current = true;
+   void canFetchArticlesFrom(resolveSockethubEndpoint()).then((v) => {
+     if (current) canFetchArticles = v;
+   });
+   return () => {
+     current = false;
+   };
+ });
+ // Links nobody has looked at for an article: saved before copies were
+ // kept, while offline, or longer ago than the app catches up on its own.
+ const unread = $derived(articleCandidates($items).length);
+ function saveArticles() {
+   void saveAllBookmarkArticles()
+     .then((r) => {
+       if (!r) return;
+       const rest = [
+         r.none && `${r.none} had no article`,
+         r.failed && `${r.failed} could not be fetched`,
+       ].filter(Boolean);
+       showToast(`Saved the text of ${r.saved} of ${plural(r.total, 'link', 'links')}${rest.length ? ` — ${rest.join(', ')}` : ''}`);
+     })
+     .catch(() => showToast('Failed to save article text'));
  }
 </script>
 <div class="settings-section"><div class="row"><div class="row-main"><div class="row-label">Show previews for saved links</div><div class="row-desc">Fetched via <a href="https://sockethub.org" target="_blank" rel="noreferrer">Sockethub</a>'s <code>metadata</code> platform — the page title, description and image, without your browser ever contacting the site. A link on a line of its own in a note or todo gets a preview too. Change the link preview service in Settings → Account.</div></div><div class="row-ctl"><button type="button" class="switch" class:on aria-label="Show previews for saved links" aria-pressed={on} onclick={()=>toggle(!on)}></button></div></div>
@@ -50,5 +78,8 @@
 {:else if !keep && (copied || $bulkImageProgress)}
 <div class="row"><div class="row-main"><div class="row-label">Remove stored copies</div><div class="row-desc">{#if confirmRemove}Remove {plural(copied, 'stored copy', 'stored copies')}? The links then load the image from the original site, and lose it if that site goes away.{:else}{copied === 1 ? '1 saved link has a stored copy of its image' : `${copied} saved links have a stored copy of their image`}. Removing the copies frees the space; the links then load the image from the original site.{/if}</div></div><div class="row-ctl">{#if $bulkImageProgress}<button class="btn" type="button" disabled>{$bulkImageProgress.done}/{$bulkImageProgress.total}</button>{:else if confirmRemove}<button class="btn" type="button" onclick={() => (confirmRemove = false)}>Keep</button><button class="btn danger" type="button" onclick={removeCopies}>Remove</button>{:else}<button class="btn" type="button" onclick={() => (confirmRemove = true)}>Remove {plural(copied, 'copy', 'copies')}…</button>{/if}</div></div>
 {/if}{/if}
-<div class="row"><div class="row-main"><div class="row-label">Keep the text of saved articles</div><div class="row-desc">When you save a page with the browser extension, its article is kept as text with the bookmark, so you can read it here even if the page changes or goes away. Copies use space in your storage.</div></div><div class="row-ctl"><button type="button" class="switch" class:on={keepArticles} aria-label="Keep the text of saved articles" aria-pressed={keepArticles} onclick={() => toggleArticles(!keepArticles)}></button></div></div>
+<div class="row"><div class="row-main"><div class="row-label">Keep the text of saved articles</div><div class="row-desc">When you save a link to an article, its text is kept with the bookmark, so you can read it here even if the page changes or goes away. Copies use space in your storage. {#if !on}Only pages saved with the browser extension get a copy while link previews are off.{:else if !canFetchArticles}Only pages saved with the browser extension get a copy: your link preview service can't fetch articles.{:else}The browser extension reads the page you are on; for other links the text is fetched by your link preview service.{/if}</div></div><div class="row-ctl"><button type="button" class="switch" class:on={keepArticles} aria-label="Keep the text of saved articles" aria-pressed={keepArticles} onclick={() => toggleArticles(!keepArticles)}></button></div></div>
+{#if on && keepArticles && canFetchArticles && (unread || $bulkArticleProgress)}
+<div class="row"><div class="row-main"><div class="row-label">Save article text for older links</div><div class="row-desc">{unread === 1 ? '1 saved link has' : `${unread} saved links have`} not been checked for an article. Links from the last 30 days are checked on their own while the app is open.</div></div><div class="row-ctl"><button class="btn" type="button" disabled={!unread || !!$bulkArticleProgress} onclick={saveArticles}>{$bulkArticleProgress ? `${$bulkArticleProgress.done}/${$bulkArticleProgress.total}` : `Check ${plural(unread, 'link', 'links')}`}</button></div></div>
+{/if}
 </div>
