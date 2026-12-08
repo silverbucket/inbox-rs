@@ -479,7 +479,10 @@ describe('removeBookmarkArticle', () => {
   });
 
   it('a save right after a removal waits until the old file is deleted', async () => {
-    const item = bookmark({ articlePath: 'files/a.article.md' });
+    // The copy is stored where a new one would go: the same path.
+    const fresh = bookmark();
+    const item = { ...fresh, articlePath: `files/${fresh.id}.article.md` };
+    state.items = { ...state.items, [item.id]: item };
     const order: string[] = [];
     let deleted: () => void = () => {};
     removeFile.mockImplementation(
@@ -505,6 +508,8 @@ describe('removeBookmarkArticle', () => {
     await removing;
     await expect(saving).resolves.toBe('saved');
     expect(order).toEqual(['delete', 'store']);
+    expect(removeFile).toHaveBeenCalledWith(item.articlePath);
+    expect(storeArticleText.mock.calls[0][0]).toBe(item.articlePath);
   });
 
   it('does nothing for a bookmark without a copy', async () => {
