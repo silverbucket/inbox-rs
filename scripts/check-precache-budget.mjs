@@ -26,13 +26,17 @@
  * dependency, landing 12 KB over; 1.55 MB restores the same margin. Tags
  * (chips on cards and rows, the board's tag filter, the suggestion list and
  * Settings > Tags) add ~26 KB of ordinary app code and no dependency, landing
- * 19 KB over; 1.6 MB restores the same margin.
+ * 19 KB over; 1.6 MB restores the same margin. Article text for saved links
+ * (fetching it, the catch-up for links from other clients, the card's
+ * controls and search over the saved text) adds ~19 KB of ordinary app code
+ * and no dependency, landing 2 KB over together with the tag fields that
+ * arrived alongside it; 1.65 MB restores the same margin.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const BUDGET_BYTES = 1.6 * 1024 * 1024;
+const BUDGET_BYTES = 1.65 * 1024 * 1024;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const swPath = path.resolve(__dirname, '../packages/web/dist/sw.js');

@@ -119,6 +119,59 @@ export interface BookmarkItem extends InboxItemBase {
   articleWords?: number;
   /** When the article copy was taken. ISO 8601. */
   articleSavedAt?: string;
+  /**
+   * Set when the copy is not of the live page but of a Wayback Machine
+   * snapshot: when that snapshot was captured (ISO 8601), and its address.
+   */
+  articleArchivedAt?: string;
+  articleArchiveUrl?: string;
+  /** The page says it is paywalled, so the copy may be only its preview. */
+  articlePartial?: boolean;
+  /**
+   * When the page was last looked at for an article and none was kept: it
+   * has none, or the person removed the copy (ISO 8601). Synced, so no
+   * device looks again on its own; asking from the card still does.
+   */
+  articleChecked?: string;
+}
+
+/** Every field of a bookmark that describes its saved article copy. */
+export const ARTICLE_FIELDS = [
+  'articlePath',
+  'articleWords',
+  'articleSavedAt',
+  'articleArchivedAt',
+  'articleArchiveUrl',
+  'articlePartial',
+] as const satisfies readonly (keyof BookmarkItem)[];
+
+export type ArticleCopyFields = Pick<
+  BookmarkItem,
+  (typeof ARTICLE_FIELDS)[number]
+>;
+
+/** How an article copy is stored: UTF-8 markdown. */
+export const ARTICLE_MIME_TYPE = 'text/markdown; charset=utf-8';
+
+/** Where a bookmark's article copy is stored. */
+export function articleFilePath(id: string): string {
+  return `files/${id}.article.md`;
+}
+
+/** The article-copy fields of `item`, to carry onto another copy of it. */
+export function articleCopyOf(item: BookmarkItem): ArticleCopyFields {
+  const copy: Record<string, unknown> = {};
+  for (const field of ARTICLE_FIELDS) {
+    if (item[field] !== undefined) copy[field] = item[field];
+  }
+  return copy as ArticleCopyFields;
+}
+
+/** `item` with no article copy: the pointer and everything said about it. */
+export function withoutArticleCopy<T extends BookmarkItem>(item: T): T {
+  const rest = { ...item };
+  for (const field of ARTICLE_FIELDS) delete rest[field];
+  return rest;
 }
 
 export interface NoteItem extends InboxItemBase {

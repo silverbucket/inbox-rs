@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canDownloadImages,
+  canFetchArticles,
   DEFAULT_SOCKETHUB_ENDPOINT,
   fetchLinkMetadata,
   fetchSockethubInfo,
@@ -377,5 +378,34 @@ describe('canDownloadImages', () => {
     await expect(canDownloadImages(endpoint)).resolves.toBe(false);
     await expect(canDownloadImages(endpoint)).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers for the article platform from the same reply', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(info(['metadata', 'article']));
+    vi.stubGlobal('fetch', fetchMock);
+    const endpoint = 'https://with-article.example/sockethub-http';
+    await expect(canFetchArticles(endpoint)).resolves.toBe(true);
+    await expect(canDownloadImages(endpoint)).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after an hour, as a server gains platforms when upgraded', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(info(['metadata']))
+        .mockResolvedValue(info(['metadata', 'article']));
+      vi.stubGlobal('fetch', fetchMock);
+      const endpoint = 'https://upgraded.example/sockethub-http';
+      await expect(canFetchArticles(endpoint)).resolves.toBe(false);
+      vi.advanceTimersByTime(59 * 60 * 1000);
+      await expect(canFetchArticles(endpoint)).resolves.toBe(false);
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      await expect(canFetchArticles(endpoint)).resolves.toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

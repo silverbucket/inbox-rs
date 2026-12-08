@@ -4,7 +4,8 @@
   import type { ImageItem, NoteItem } from '@inbox-rs/rs-module';
   import { noteImageFor, noteToImage } from '../lib/build-item';
   import { clearCardDraft } from '../lib/card-draft';
-  import { enrichBookmark, linkNoteUrl, noteToBookmark } from '../lib/enrich';
+  import { fillNewBookmark } from '../lib/article-copy';
+  import { linkNoteUrl, noteToBookmark } from '../lib/enrich';
   import {
     collections,
     deleteItem,
@@ -99,15 +100,14 @@
   let articleTrigger: HTMLElement | null = null;
   const reading = $derived(showReader || articleText !== null);
 
-  function openArticle(text: CardText) {
+  function openArticle(text: CardText, trigger: HTMLElement | null) {
     // The article arrives after a load: if the card's own text was opened
     // meanwhile, it must not appear when that reading view closes.
     if (showReader) return;
     closeActions();
-    articleTrigger =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    // The button that asked, not whatever has focus now: the person may
+    // have tabbed on while the article loaded.
+    articleTrigger = trigger;
     articleText = text;
   }
 
@@ -368,7 +368,8 @@
       });
       if (!updated) return;
       clearCardDraft(held.id, localStorage);
-      void enrichBookmark(updated).catch(() => {});
+      // Its preview, then its article: it is a new bookmark.
+      void fillNewBookmark(updated);
     } catch (error) {
       console.error('Failed to convert note to bookmark', error);
       showToast('Could not convert this note to a bookmark');

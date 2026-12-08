@@ -15,7 +15,12 @@ saves email text directly to your storage and does not use Save Page.
 
 These are the first versions that support the `data_collection_permissions`
 manifest key. Inbox RS declares `browsingActivity` because Save Page sends the
-page URL to the link-preview relay described above. The Thunderbird add-on uses
+page URL to the link-preview relay described above, and `websiteContent`
+because text from a page (the article of a saved page, a selection, a tweet's
+text) is uploaded to the user's storage. Firefox asks people who already have
+the add-on to accept a newly declared category when the update arrives. The
+Chrome Web Store has no manifest key for this: tick **Website content** under
+**Privacy practices** in the developer dashboard. The Thunderbird add-on uses
 the same ID with a Thunderbird 128 minimum; see
 [THUNDERBIRD-LISTING.md](THUNDERBIRD-LISTING.md).
 
@@ -43,14 +48,18 @@ organize them at https://inbox.5apps.com using the same storage account.
   then click **Save Page**. Page metadata and an available preview image may be
   included. When the page is an article, its text is kept with the bookmark so
   it can be read in the web app later; the popup then also shows **Article
-  text saved**. Turn this off with **Keep the text of saved articles** in the
-  web app's link settings. This saves a bookmark and the article's text, not a
-  complete offline copy of the website.
+  text saved**. When the page does not read as an article, the popup says so
+  and offers **Keep its text anyway**. Turn this off with **Keep the text of
+  saved articles** in the web app's link settings. This saves a bookmark and
+  the page's text, not a complete offline copy of the website.
 - **Quick Note:** select the **Quick Note** tab, enter your note and an optional
   title, then click **Save Note**.
 - **Images:** on a direct image URL, the popup offers **Save Image**. You can also
   right-click an image and choose **Save image to Inbox**.
-- **Links:** right-click a link and choose **Save link to Inbox**.
+- **Links:** right-click a link and choose **Save link to Inbox**. The
+  extension stores the link only. The web app fetches its article text the
+  next time it is open, when **Keep the text of saved articles** and link
+  previews are both on and the link preview service can fetch articles.
 - **Selected text:** select text, right-click it, and choose **Save to Inbox**.
 
 Connect your storage before using the context-menu actions. The popup shows

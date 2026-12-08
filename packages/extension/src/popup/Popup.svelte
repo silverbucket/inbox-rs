@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    type BookmarkItem,
     isPlaceholderImage,
     type LinkEvent,
     type LinkMetadata,
@@ -14,7 +15,7 @@
   import { getConfig } from '../lib/storage';
   import { fetchPageMetadataForSave, pickPreviewImage } from './page-metadata';
   import { isImageUrl } from './save-logic';
-  import { runSavePage, runSaveNote } from './save-orchestrator';
+  import { runSavePage, runSaveNote, runSavePageText } from './save-orchestrator';
   import TagOffers from './TagOffers.svelte';
 
   type Mode = 'page' | 'note';
@@ -23,6 +24,13 @@
   let saving = $state(false);
   let saved = $state(false);
   let savedArticleWords = $state(0);
+  // The bookmark just saved without text because its page does not read as
+  // an article; the saved screen offers to keep that page's text anyway.
+  let textDeclined = $state<BookmarkItem | null>(null);
+  let savingText = $state(false);
+  let textAsked = $state(false);
+  let textError = $state('');
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let saveError = $state('');
   let rs: DirectRS | null = null;
   let tabId: number | null = null;
@@ -116,14 +124,58 @@
   /**
    * The article on the open page, read when the page is saved. The page's
    * HTML goes from the tab to this popup and no further; only the text
-   * found in it is stored, in the user's own storage.
+   * found in it is stored, in the user's own storage. With `anyText` the
+   * page does not have to read as an article.
    */
-  async function readArticle() {
+  async function readArticle(anyText = false) {
     if (!tabId) return null;
     const page = await browser.tabs.sendMessage(tabId, { type: 'get-page-html' });
-    if (!page?.html) return null;
+    // No page to read (not a web page, or too large to hand over) is not
+    // "a page with no article": nothing was learned about it.
+    if (!page?.html) throw new Error('This page could not be read');
+    // The tab can move on while the popup is open (a redirect, a
+    // single-page app changing route). Text is kept only from the page the
+    // popup opened on: that is the page whose address is being saved. This
+    // is a failed read, not a page with no article: nothing was learned
+    // about the saved address.
+    if (page.url !== tabUrl) throw new Error('The tab has moved to another page');
     const { extractArticle } = await import('./article');
-    return extractArticle(page.html, page.baseUrl || tabUrl);
+    return extractArticle(page.html, page.baseUrl || tabUrl, anyText);
+  }
+
+  /** Close the popup after `ms`, replacing any close already scheduled. */
+  function closeAfter(ms: number) {
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => window.close(), ms);
+  }
+
+  /** While there is a choice on screen, using the popup keeps it open. */
+  function stayOpen() {
+    if (textDeclined) clearTimeout(closeTimer);
+  }
+
+  async function keepPageText() {
+    if (!rs || !textDeclined || savingText) return;
+    clearTimeout(closeTimer);
+    savingText = true;
+    textError = '';
+    try {
+      const result = await runSavePageText({
+        rs,
+        bookmark: textDeclined,
+        readText: () => readArticle(true),
+      });
+      if (result.ok) {
+        savedArticleWords = result.words;
+        textAsked = true;
+        textDeclined = null;
+        closeAfter(2000);
+      } else {
+        textError = result.error;
+      }
+    } finally {
+      savingText = false;
+    }
   }
 
   function openSetup() {
@@ -150,8 +202,10 @@
       });
       if (result.ok) {
         savedArticleWords = result.articleWords ?? 0;
+        textDeclined = result.textDeclined ?? null;
         saved = true;
-        setTimeout(() => window.close(), 2000);
+        // Long enough to read the offer and reach for it.
+        closeAfter(textDeclined ? 8000 : 2000);
       } else {
         saveError = result.error;
       }
@@ -168,7 +222,7 @@
       const result = await runSaveNote({ rs, noteTitle, noteBody, tags });
       if (result.ok) {
         saved = true;
-        setTimeout(() => window.close(), 2000);
+        closeAfter(2000);
       } else {
         saveError = result.error;
       }
@@ -194,10 +248,19 @@
       <button type="button" class="btn-primary" onclick={openSetup}>Connect storage</button>
     </div>
   {:else if saved}
-    <div class="saved">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="saved" onpointermove={stayOpen} onfocusin={stayOpen}>
       <span class="check">&#10003;</span> Saved to inbox
       {#if savedArticleWords}
-        <span class="saved-detail">Article text saved ({savedArticleWords.toLocaleString()} words)</span>
+        <span class="saved-detail">{textAsked ? 'Page' : 'Article'} text saved ({savedArticleWords.toLocaleString()} words)</span>
+      {:else if textDeclined}
+        <span class="saved-detail">This page doesn’t read as an article, so its text was not kept.</span>
+        <button type="button" class="btn-secondary" disabled={savingText} onclick={keepPageText}>
+          {savingText ? 'Saving…' : 'Keep its text anyway'}
+        </button>
+        {#if textError}
+          <p class="error" role="alert">{textError}</p>
+        {/if}
       {/if}
       <a class="open-inbox" href="https://inbox.5apps.com" target="_blank" rel="noopener">Open inbox</a>
     </div>
@@ -423,6 +486,26 @@
     font-size: 0.85rem;
     font-weight: 400;
     color: var(--text-muted);
+  }
+
+  .btn-secondary {
+    margin-top: 0.6rem;
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.4rem 0.9rem;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--surface);
+  }
+
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .open-inbox {

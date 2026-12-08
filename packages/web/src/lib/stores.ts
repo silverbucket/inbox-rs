@@ -5,7 +5,11 @@ import type {
   InboxItem,
   UserSettings,
 } from '@inbox-rs/rs-module';
-import { migrator, wrapCodeBlock } from '@inbox-rs/rs-module';
+import {
+  ARTICLE_MIME_TYPE,
+  migrator,
+  wrapCodeBlock,
+} from '@inbox-rs/rs-module';
 import type { Readable, Writable } from 'svelte/store';
 import { derived, get, writable } from 'svelte/store';
 import { columnOf } from './boards';
@@ -90,6 +94,13 @@ const startup = createRestoring({
 export const restoring = startup.restoring;
 rs.on('not-connected', startup.sessionSettled);
 export const syncing = writable(false);
+/**
+ * False from the moment a storage account connects until its first sync
+ * of this session has finished; true with no account. Until then this
+ * device may still hold settings another device has since changed, so
+ * nothing that depends on a setting being on should start by itself.
+ */
+export const syncedThisSession = writable(true);
 // Keep the account and local data intact while authorization needs renewal.
 export const authorizationRequired = writable(false);
 /** The browser's own online/offline signal, independent of the RS connection. */
@@ -420,7 +431,7 @@ async function loadUserSettings() {
   try {
     const settings = await inbox.getUserSettings();
     if (settings && typeof settings === 'object') {
-      userSettings.set(settings);
+      adoptStoredUserSettings(settings);
     }
   } catch (e) {
     console.error('[inbox] loadUserSettings failed:', e);
@@ -579,7 +590,11 @@ rs.on('wire-done', () => {
   hideSync();
   markMigrationAlertReady();
 });
-rs.on('sync-done', () => {
+rs.on('sync-done', (event: unknown) => {
+  // A sync that was cut short has not delivered everything.
+  if ((event as { completed?: boolean } | undefined)?.completed !== false) {
+    syncedThisSession.set(true);
+  }
   if (awaitingFirstSync) {
     awaitingFirstSync = false;
     // Synced items sit in the change buffer briefly; land them first.
@@ -616,6 +631,7 @@ let awaitingFirstSync = false;
 
 rs.on('connected', async () => {
   awaitingFirstSync = true;
+  syncedThisSession.set(false);
   storageReachable.set(true);
   authorizationRequired.set(false);
   connected.set(true);
@@ -640,6 +656,7 @@ rs.on('connected', async () => {
 
 rs.on('disconnected', () => {
   startup.sessionSettled();
+  syncedThisSession.set(true);
   stopSyncIndicator();
   storageReachable.set(true);
   authorizationRequired.set(false);
@@ -671,7 +688,7 @@ rs.on('disconnected', () => {
   rawItems.set({});
   appConfig.set({});
   initialAppConfig = get(appConfig);
-  userSettings.set({});
+  adoptStoredUserSettings({});
   collections.set({});
   groups.set({});
 });
@@ -723,19 +740,45 @@ export async function updateConfig(patch: Partial<AppConfig>) {
   }
 }
 
+/**
+ * The user settings as last known to be stored: what was loaded, what a
+ * sync delivered, or what the latest successful write saved. A failed
+ * write rolls the store back to this, never to a value some other unsaved
+ * write had put there.
+ */
+let storedUserSettings: UserSettings = {};
+let settingsWrites = 0;
+let settingsWriteFailed = false;
+
+/** Show settings that came from storage, and remember them as stored. */
+export function adoptStoredUserSettings(settings: UserSettings) {
+  storedUserSettings = settings;
+  userSettings.set(settings);
+}
+
 export async function updateUserSettings(patch: Partial<UserSettings>) {
   const inbox = getInbox();
   if (!inbox)
     throw new Error('Cannot update user settings: storage not connected');
-  const current = get(userSettings);
-  const updated = { ...current, ...patch };
+  const updated = { ...get(userSettings), ...patch };
   userSettings.set(updated);
+  settingsWrites++;
   try {
     await inbox.setUserSettings(cleanForStorage(updated));
+    storedUserSettings = updated;
   } catch (e) {
-    userSettings.set(current);
+    settingsWriteFailed = true;
     console.error('[inbox] failed to persist user settings:', e);
     throw e;
+  } finally {
+    settingsWrites--;
+    // Roll back once every overlapping write has settled: until then a
+    // later one may still save what the switch shows. After a failure the
+    // store must show what storage holds, whichever write finished last.
+    if (settingsWrites === 0 && settingsWriteFailed) {
+      settingsWriteFailed = false;
+      userSettings.set(storedUserSettings);
+    }
   }
 }
 
@@ -902,7 +945,7 @@ if (inboxRef) {
       }
     } else if (path === 'config/user') {
       if (value && typeof value === 'object') {
-        userSettings.set(value as UserSettings);
+        adoptStoredUserSettings(value as UserSettings);
       }
     }
     // File paths (e.g. files/photo.jpg) are ignored here — binary data
@@ -1180,6 +1223,50 @@ export async function loadArticleText(path: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * A saved article copy as this device holds it, without asking the server.
+ * Null when this device has no copy. With `fetchMissing` a copy this device
+ * lacks is fetched and kept, so the next read needs no request.
+ */
+export async function cachedArticleText(
+  path: string,
+  fetchMissing = false,
+): Promise<string | null> {
+  try {
+    return (await getInbox()?.getTextFile(path, !fetchMissing)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Store a bookmark's article copy as a markdown file of its own. With
+ * `replacing`, a copy is already stored under `path`, perhaps by another
+ * client (the browser extension uploads its copies directly). It is read
+ * first: a file this device has never read looks new to the sync layer,
+ * whose upload the server would then refuse, and the refused write is
+ * dropped without a word.
+ */
+export async function storeArticleText(
+  path: string,
+  text: string,
+  replacing = false,
+): Promise<void> {
+  if (replacing && (await cachedArticleText(path, true)) === null) {
+    // Storage could not be reached, or holds no such file: written now,
+    // the new text could be the write that gets dropped while the
+    // bookmark already describes it.
+    throw new Error(
+      'The stored copy could not be read, so it was not replaced',
+    );
+  }
+  await requireInbox().storeFile(
+    path,
+    ARTICLE_MIME_TYPE,
+    new TextEncoder().encode(text).buffer as ArrayBuffer,
+  );
 }
 
 /**
@@ -1564,12 +1651,18 @@ function releaseBlobPath(path: string) {
  * Best-effort: a storage failure is logged, not thrown, so it never fails the
  * surrounding save.
  */
-export async function removeFile(path: string) {
+/**
+ * Delete a stored file. A failure is logged and otherwise passes quietly,
+ * unless `report` is set: then it is thrown, for a caller that can put
+ * things back.
+ */
+export async function removeFile(path: string, report = false) {
   if (!path) return;
   try {
     await requireInbox().removeFile(path);
   } catch (e) {
     console.error('[inbox] removeFile failed:', path, e);
+    if (report) throw e;
   }
   releaseBlobPath(path);
 }

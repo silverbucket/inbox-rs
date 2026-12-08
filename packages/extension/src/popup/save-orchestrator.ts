@@ -16,6 +16,7 @@
  */
 
 import {
+  type BookmarkItem,
   type LinkEvent,
   type NoteItem,
   noteTitleFromBody,
@@ -23,15 +24,17 @@ import {
 } from '@inbox-rs/rs-module';
 import type { DirectRS } from '../lib/rs';
 import type { ExtractedArticle } from './article';
-import { saveAsBookmark, saveAsImage } from './save-logic';
+import { saveAsBookmark, saveAsImage, savePageText } from './save-logic';
 
 /**
  * Tagged outcome for a save attempt. Errors never throw — they become
  * `{ ok: false }`. `articleWords` is set when a text copy of the page's
- * article was kept with the bookmark.
+ * article was kept with the bookmark. `textDeclined` is the bookmark that
+ * was saved without one because its page does not read as an article: the
+ * popup offers to keep that page's text anyway.
  */
 export type SaveResult =
-  | { ok: true; articleWords?: number }
+  | { ok: true; articleWords?: number; textDeclined?: BookmarkItem }
   | { ok: false; error: string };
 
 export interface SavePageOrchestratorParams {
@@ -105,9 +108,44 @@ export async function runSavePage(
       tags,
       createdAt,
     });
-    return bookmark.articleWords
-      ? { ok: true, articleWords: bookmark.articleWords }
+    if (bookmark.articleWords) {
+      return { ok: true, articleWords: bookmark.articleWords };
+    }
+    return bookmark.articleChecked && !bookmark.articlePath
+      ? { ok: true, textDeclined: bookmark }
       : { ok: true };
+  } catch (e) {
+    return { ok: false, error: errorMessage(e) };
+  }
+}
+
+export interface SavePageTextOrchestratorParams {
+  rs: DirectRS;
+  /** The bookmark a save just reported as `textDeclined`. */
+  bookmark: BookmarkItem;
+  /** Reads the open page's text, article or not; null when it has none. */
+  readText: () => Promise<ExtractedArticle | null>;
+  /** Override for tests; defaults to `new Date().toISOString()`. */
+  now?: () => string;
+}
+
+/**
+ * Keep the text of the page just saved, though it does not read as an
+ * article. Resolves with the number of words kept. Always resolves.
+ */
+export async function runSavePageText(
+  params: SavePageTextOrchestratorParams,
+): Promise<{ ok: true; words: number } | { ok: false; error: string }> {
+  try {
+    const words = await savePageText({
+      rs: params.rs,
+      bookmark: params.bookmark,
+      readText: params.readText,
+      savedAt: params.now?.() ?? new Date().toISOString(),
+    });
+    return words
+      ? { ok: true, words }
+      : { ok: false, error: 'This page has no text to keep' };
   } catch (e) {
     return { ok: false, error: errorMessage(e) };
   }

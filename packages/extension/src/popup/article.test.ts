@@ -189,6 +189,32 @@ describe('extractArticle', () => {
     ).toBeNull();
   });
 
+  it('returns the text of a page that is not an article when asked for any text', () => {
+    // One paragraph: too short to pass for an article, long enough to keep.
+    const teaser = page(`<article><h1>Teaser</h1>${para()}</article>`);
+    expect(extractArticle(teaser, URL_)).toBeNull();
+    const text = extractArticle(teaser, URL_, true);
+    expect(text?.words).toBeGreaterThanOrEqual(50);
+    expect(text?.words).toBeLessThan(200);
+    expect(text?.markdown).toContain(SENTENCE.trim().slice(0, 40));
+
+    // A page marked as a site front is kept too: the person asked.
+    const front = page(
+      `<main>${para().repeat(6)}</main>`,
+      '<meta property="og:type" content="website"><script type="application/ld+json">{"@type":"CollectionPage"}</script>',
+    );
+    expect(extractArticle(front, URL_)).toBeNull();
+    expect(extractArticle(front, URL_, true)?.words).toBeGreaterThan(200);
+  });
+
+  it('keeps nothing of a page with next to no text, even when asked', () => {
+    const stub = page(
+      '<main><p>Please enable JavaScript to continue.</p></main>',
+    );
+    expect(extractArticle(stub, URL_, true)).toBeNull();
+    expect(extractArticle(page('<div id="app"></div>'), URL_, true)).toBeNull();
+  });
+
   it('turns down a page with nothing to read', () => {
     expect(extractArticle(page('<div id="app"></div>'), URL_)).toBeNull();
   });

@@ -32,21 +32,26 @@ import type { MigrateResult } from './vendor/rs-migrate.js';
 
 export { recoverLegacyBinaryStringEncoding } from './legacy/binary-recovery.js';
 export type {
+  ArticleFetchCode,
   DownloadedImage,
+  FetchedArticle,
   ImageDownloadCode,
   LinkEvent,
   LinkMetadata,
   SockethubInfo,
 } from './link-metadata.js';
 export {
+  ArticleFetchError,
   DEFAULT_SOCKETHUB_ENDPOINT,
   downloadLinkImage,
+  fetchArticle,
   fetchLinkMetadata,
   fetchSockethubInfo,
   ImageDownloadError,
   imageExtension,
   isPlaceholderImage,
   normalizeMetadata,
+  supportsArticleFetch,
   supportsImageDownload,
 } from './link-metadata.js';
 export { migrator, wrapCodeBlock } from './migrations.js';
@@ -107,6 +112,7 @@ const CURRENT_TYPES: Set<string> = new Set<string>([
 
 export type {
   AppConfig,
+  ArticleCopyFields,
   AudioItem,
   BoardColumn,
   BookmarkItem,
@@ -129,7 +135,14 @@ export type {
   UserSettings,
   VideoItem,
 } from './types.js';
-export { BOARD_UNSORTED } from './types.js';
+export {
+  ARTICLE_FIELDS,
+  ARTICLE_MIME_TYPE,
+  articleCopyOf,
+  articleFilePath,
+  BOARD_UNSORTED,
+  withoutArticleCopy,
+} from './types.js';
 
 export interface InboxModuleExports {
   getAll(): Promise<Record<string, InboxItem>>;
@@ -147,8 +160,12 @@ export interface InboxModuleExports {
   ): Promise<{ data: ArrayBuffer; mimeType: string } | undefined>;
   /** Store a file on its own, for one an item points at by a second path. */
   storeFile(path: string, mimeType: string, data: ArrayBuffer): Promise<void>;
-  /** Read a UTF-8 text file (a saved article) as text. */
-  getTextFile(path: string): Promise<string | undefined>;
+  /**
+   * Read a UTF-8 text file (a saved article) as text. When the server
+   * cannot be reached, this device's own copy is returned. With
+   * `cachedOnly`, only this device's copy is read and nothing is fetched.
+   */
+  getTextFile(path: string, cachedOnly?: boolean): Promise<string | undefined>;
   getConfig(): Promise<AppConfig>;
   setConfig(config: AppConfig): Promise<void>;
   getUserSettings(): Promise<UserSettings>;
@@ -424,10 +441,22 @@ const InboxModule = {
           await privateClient.storeFile(mimeType, path, data);
         },
 
-        async getTextFile(path: string): Promise<string | undefined> {
-          const file = (await privateClient.getFile(path)) as
-            | { data?: ArrayBuffer | string }
-            | undefined;
+        async getTextFile(
+          path: string,
+          cachedOnly = false,
+        ): Promise<string | undefined> {
+          type TextFile = { data?: ArrayBuffer | string } | undefined;
+          let file: TextFile;
+          try {
+            file = (await (cachedOnly
+              ? privateClient.getFile(path, false)
+              : privateClient.getFile(path))) as TextFile;
+          } catch (error) {
+            if (cachedOnly) throw error;
+            // The freshness check failed (the server is unreachable): the
+            // copy this device already has is still the article.
+            file = (await privateClient.getFile(path, false)) as TextFile;
+          }
           if (file?.data === undefined) return undefined;
           // remotestoragejs hands text back already decoded, and bytes when
           // this device stored the file itself. `getFile` above is for

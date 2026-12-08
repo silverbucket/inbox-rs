@@ -21,6 +21,8 @@ export interface ExtractedArticle {
 
 /** Shorter than this is a teaser, a stub or a block page, not an article. */
 const MIN_WORDS = 200;
+/** Shorter than this is no text worth keeping, even when asked for. */
+const MIN_WORDS_WHEN_ASKED = 50;
 /** Above this share of link text, the page is a list of links. */
 const MAX_LINK_DENSITY = 0.5;
 /** Headline lists average a few words per paragraph; prose averages dozens. */
@@ -232,10 +234,15 @@ function toMarkdown(content: HTMLElement): string {
  * Extract the article from a page's HTML, or null when the page is not one
  * (a homepage, a search result, a video, a teaser behind a paywall).
  * `baseUrl` is the page's own base, used to make its links absolute.
+ *
+ * With `anyText`, the page does not have to read as an article: whatever
+ * text Readability finds is returned, unless there is next to none. That
+ * is for someone who asked for this page's text after it was turned down.
  */
 export function extractArticle(
   html: string,
   baseUrl: string,
+  anyText = false,
 ): ExtractedArticle | null {
   let base: URL;
   try {
@@ -268,7 +275,13 @@ export function extractArticle(
     'text/html',
   ).body;
   const words = countWords(content.textContent ?? '');
-  if (!looksLikeArticle(content, words, signals)) return null;
+  if (
+    anyText
+      ? words < MIN_WORDS_WHEN_ASKED
+      : !looksLikeArticle(content, words, signals)
+  ) {
+    return null;
+  }
 
   const markdown = toMarkdown(content);
   if (!markdown) return null;

@@ -45,10 +45,11 @@ describe('content metadata on reddit.com', () => {
 });
 
 describe('page html for the article copy', () => {
-  function getPageHtml(): { html: string; baseUrl: string } | null {
+  type PageHtml = { html: string; baseUrl: string; url: string };
+  function getPageHtml(): PageHtml | null {
     let result: unknown;
     listener({ type: 'get-page-html' }, {}, (value) => (result = value));
-    return result as { html: string; baseUrl: string } | null;
+    return result as PageHtml | null;
   }
 
   it('returns the page as it stands, with the base its links resolve against', () => {
@@ -58,6 +59,9 @@ describe('page html for the article copy', () => {
     expect(page?.html).toContain('<p>Rendered by script</p>');
     expect(page?.html.startsWith('<html')).toBe(true);
     expect(page?.baseUrl).toBe('https://cdn.example.com/base/');
+    // The document's own address, not its base: the popup compares it with
+    // the page it opened on.
+    expect(page?.url).toBe(location.href);
   });
 
   it('does not serialise a page too large to be an article', () => {

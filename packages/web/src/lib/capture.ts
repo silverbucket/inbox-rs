@@ -1,6 +1,7 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
 import { cleanTags } from '@inbox-rs/rs-module';
 import { get } from 'svelte/store';
+import { fillNewBookmark } from './article-copy';
 import {
   buildBookmarkItem,
   buildDocumentItem,
@@ -13,7 +14,6 @@ import {
   imageNameFromUrl,
   isDirectImageUrl,
 } from './direct-image';
-import { enrichBookmark } from './enrich';
 import { collections, moveItemToCollection, storeItem } from './stores';
 
 export { downloadDirectImage } from './direct-image';
@@ -117,10 +117,10 @@ export async function captureDetected(
     await moveItemToCollection(built.item.id, collectionId);
   }
   // Fill the bookmark's title/description/preview image from the page's
-  // metadata in the background — the capture itself must never wait on
-  // (or fail because of) the metadata server.
+  // metadata, then keep its article, in the background — the capture itself
+  // must never wait on (or fail because of) the link preview service.
   if (built.item.type === 'bookmark') {
-    void enrichBookmark(built.item).catch(() => {});
+    void fillNewBookmark(built.item);
   }
   return { item: built.item };
 }

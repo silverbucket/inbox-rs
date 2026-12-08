@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ArticleFetchError,
   downloadLinkImage,
+  fetchArticle,
   ImageDownloadError,
   imageExtension,
   isPlaceholderImage,
   normalizeMetadata,
+  supportsArticleFetch,
   supportsImageDownload,
 } from './link-metadata';
 
@@ -196,5 +199,150 @@ describe('image download helpers', () => {
     expect(supportsImageDownload(info(['metadata', 'media']))).toBe(true);
     expect(supportsImageDownload(info(['metadata']))).toBe(false);
     expect(supportsImageDownload(null)).toBe(false);
+  });
+});
+
+describe('fetchArticle', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function reply(line: unknown, status = 200) {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(`${JSON.stringify(line)}\n`, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  const article = {
+    type: 'article',
+    url: 'https://example.com/blog/a-post',
+    title: 'A post',
+    mediaType: 'text/markdown',
+    content: '# A post\n\nFirst paragraph.\n',
+    wordCount: 1830,
+    confidence: 'high',
+    source: 'live',
+  };
+
+  it('asks the article platform for the page, allowing an archived copy', async () => {
+    const fetchMock = reply({ type: 'fetch', object: article });
+
+    const result = await fetchArticle(
+      'https://example.com/a-post',
+      'https://hub.example/sockethub-http',
+    );
+
+    expect(result).toEqual({
+      url: 'https://example.com/blog/a-post',
+      title: 'A post',
+      markdown: '# A post\n\nFirst paragraph.',
+      words: 1830,
+      confidence: 'high',
+      partial: false,
+    });
+    const [endpoint, init] = fetchMock.mock.calls[0];
+    expect(endpoint).toBe('https://hub.example/sockethub-http');
+    expect(JSON.parse(init.body)).toEqual({
+      '@context': [
+        'https://www.w3.org/ns/activitystreams',
+        'https://sockethub.org/ns/context/v1.jsonld',
+        'https://sockethub.org/ns/context/platform/article/v1.jsonld',
+      ],
+      type: 'fetch',
+      actor: { id: 'https://example.com/a-post', type: 'website' },
+      object: { type: 'article', archive: true },
+    });
+  });
+
+  it('says when the text is an archived snapshot or a paywall preview', async () => {
+    reply({
+      object: {
+        ...article,
+        confidence: 'low',
+        source: 'archive',
+        archived: {
+          url: 'https://web.archive.org/web/20240301090000/https://example.com/a-post',
+          time: '2024-03-01T09:00:00Z',
+        },
+        partial: true,
+      },
+    });
+    const result = await fetchArticle('https://example.com/a-post');
+    expect(result.confidence).toBe('low');
+    expect(result.partial).toBe(true);
+    expect(result.archived).toEqual({
+      url: 'https://web.archive.org/web/20240301090000/https://example.com/a-post',
+      time: '2024-03-01T09:00:00Z',
+    });
+  });
+
+  it('does not vouch for a result the server did not rate high', async () => {
+    reply({ object: { ...article, confidence: 'certain' } });
+    expect((await fetchArticle('https://a')).confidence).toBe('low');
+  });
+
+  it('strips control characters, which would make the stored file binary', async () => {
+    reply({
+      object: { ...article, content: '# A\u0000 post\u0007\n\ttabbed' },
+    });
+    expect((await fetchArticle('https://a')).markdown).toBe(
+      '# A post\n\ttabbed',
+    );
+  });
+
+  it('can be told not to use an archived copy', async () => {
+    const fetchMock = reply({ object: article });
+    await fetchArticle('https://a', undefined, undefined, false);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).object).toEqual({
+      type: 'article',
+      archive: false,
+    });
+  });
+
+  it('reports the failure code Sockethub gives', async () => {
+    reply({
+      error:
+        'Error: article fetch failed (origin-refused) for https://a/: HTTP 403; no usable archived copy',
+    });
+    const error = await fetchArticle('https://a/').catch((e) => e);
+    expect(error).toBeInstanceOf(ArticleFetchError);
+    expect(error.code).toBe('origin-refused');
+  });
+
+  it('reports an unrecognised failure as unknown', async () => {
+    reply({ error: 'Error: platform crashed' });
+    await expect(fetchArticle('https://a/')).rejects.toMatchObject({
+      code: 'unknown',
+    });
+  });
+
+  it('rejects a reply that carries no article text', async () => {
+    reply({ object: { ...article, content: '  ' } });
+    await expect(fetchArticle('https://a/')).rejects.toMatchObject({
+      code: 'unknown',
+    });
+  });
+
+  it('rejects an archived copy that does not say which snapshot it is', async () => {
+    reply({ object: { ...article, source: 'archive' } });
+    await expect(fetchArticle('https://a/')).rejects.toMatchObject({
+      code: 'unknown',
+    });
+  });
+
+  it('rejects when the server itself answers with an error status', async () => {
+    reply({}, 503);
+    await expect(fetchArticle('https://a/')).rejects.toThrow('503');
+  });
+
+  it('detects the article platform in the server info', () => {
+    const info = (ids: string[]) => ({
+      name: 'sockethub' as const,
+      apiVersion: 5,
+      platforms: ids.map((id) => ({ id, apiVersion: 1 })),
+    });
+    expect(supportsArticleFetch(info(['metadata', 'article']))).toBe(true);
+    expect(supportsArticleFetch(info(['metadata', 'media']))).toBe(false);
+    expect(supportsArticleFetch(null)).toBe(false);
   });
 });

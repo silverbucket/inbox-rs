@@ -5,17 +5,18 @@ import type {
   InboxItem,
   UserSettings,
 } from '@inbox-rs/rs-module';
+import { withoutArticleCopy } from '@inbox-rs/rs-module';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { get } from 'svelte/store';
 import rs from './rs';
 import {
+  adoptStoredUserSettings,
   appConfig,
   collections,
   groups,
   items,
   loadArticleText,
   runForItem,
-  userSettings,
 } from './stores';
 
 export interface ExportManifest {
@@ -261,13 +262,7 @@ export async function importFromZipBytes(
       if (!articleBytes) {
         // The archive has no such file. A pointer to nothing would offer an
         // article that cannot open, and fail every later export.
-        const {
-          articlePath: _path,
-          articleWords: _words,
-          articleSavedAt: _savedAt,
-          ...plain
-        } = item;
-        await inbox.store(plain, fileData);
+        await inbox.store(withoutArticleCopy(item), fileData);
         return;
       }
       await inbox.storeFile(
@@ -305,7 +300,7 @@ export async function importFromZipBytes(
   collections.set(allCollections);
   groups.set(allGroups);
   appConfig.set(config);
-  userSettings.set(settings);
+  adoptStoredUserSettings(settings);
 }
 
 export async function importAllData(

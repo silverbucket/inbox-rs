@@ -230,7 +230,14 @@ real, fix `release-bump.mjs` and re-release.
 ## Not done
 
 - No automated store listing edits — descriptions, screenshots and privacy
-  answers are still edited by hand on each store.
+  answers are still edited by hand on each store. When a release changes
+  what the extension reads or sends, update them before it is published:
+  copy the changed wording from
+  [the listing guide](BROWSER-EXTENSION-LISTING.md), and set the data types
+  under **Privacy practices** in the Chrome Web Store dashboard to match
+  Firefox's `data_collection_permissions` in `manifest.firefox.json`. The
+  first release after 2.8.0 needs **Website content** ticked there: the
+  extension keeps the text of saved articles.
 - No npm publish — every workspace is `"private": true`.
 - No curated changelog — GitHub Release notes are generated from PR
   titles. Edit the release if you want better copy.

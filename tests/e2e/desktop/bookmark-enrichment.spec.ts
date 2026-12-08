@@ -171,9 +171,22 @@ test('a failed metadata fetch leaves the capture intact and the view card offers
   const log = attachConsoleCapture(connectedPage);
   const url = 'https://example.org';
   // The server reports it couldn't fetch the page (an in-band NDJSON error,
-  // as Sockethub sends for dead links or scrape failures).
+  // as Sockethub sends for dead links or scrape failures), then works
+  // again. One route that changes its answer: taking the route away to put
+  // another in its place would let a background request out to the real
+  // server in between.
+  let recovered = false;
   await connectedPage.route(SOCKETHUB_GLOB, (route) =>
-    route.fulfill(ndjson([{ type: 'error', error: 'could not fetch page' }])),
+    route.fulfill(
+      recovered
+        ? metadataResult(url, {
+            type: 'page',
+            title: 'Example Org',
+            description: 'Recovered metadata',
+            url,
+          })
+        : ndjson([{ type: 'error', error: 'could not fetch page' }]),
+    ),
   );
 
   await connectedPage.goto(webOrigin);
@@ -198,17 +211,7 @@ test('a failed metadata fetch leaves the capture intact and the view card offers
   await failedFetch;
 
   // Now the server works again — recover through the view card's button.
-  await connectedPage.unroute(SOCKETHUB_GLOB);
-  await connectedPage.route(SOCKETHUB_GLOB, (route) =>
-    route.fulfill(
-      metadataResult(url, {
-        type: 'page',
-        title: 'Example Org',
-        description: 'Recovered metadata',
-        url,
-      }),
-    ),
-  );
+  recovered = true;
 
   // Open the view modal with keyboard activation. A mouse click aims at
   // the card's centre, which can land on the inner title link (a click

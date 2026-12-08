@@ -22,6 +22,7 @@ import {
   isImageUrl,
   saveAsBookmark,
   saveAsImage,
+  savePageText,
 } from './save-logic';
 
 function makeRS() {
@@ -566,7 +567,28 @@ describe('saveAsBookmark article copy', () => {
     expect(result.articlePath).toBeUndefined();
     expect(result.articleWords).toBeUndefined();
     expect(putTo('.article.md')).toBeUndefined();
-    expect(putTo('/inbox/items/test-uuid')).toBeDefined();
+    // The page was read and turned down: said on the bookmark, so the web
+    // app does not fetch the page to ask again.
+    const stored = JSON.parse(putTo('/inbox/items/test-uuid')?.[1].body);
+    expect(stored.articleChecked).toBe(baseParams.createdAt);
+  });
+
+  it('says nothing about the page when it was never read', async () => {
+    const rs = makeRS();
+    // No reader (the address was edited), the setting off, or a failed read.
+    await saveAsBookmark({ rs, ...baseParams });
+    expect(
+      JSON.parse(putTo('/inbox/items/test-uuid')?.[1].body),
+    ).not.toHaveProperty('articleChecked');
+
+    mockFetch.mockClear();
+    vi.spyOn(rs, 'getUserSettings').mockResolvedValue({
+      saveArticleText: false,
+    });
+    await saveAsBookmark({ rs, ...baseParams, readArticle: async () => null });
+    expect(
+      JSON.parse(putTo('/inbox/items/test-uuid')?.[1].body),
+    ).not.toHaveProperty('articleChecked');
   });
 
   it('still saves the bookmark when reading the page fails', async () => {
@@ -580,6 +602,7 @@ describe('saveAsBookmark article copy', () => {
     });
 
     expect(result.articlePath).toBeUndefined();
+    expect(result.articleChecked).toBeUndefined();
     expect(putTo('/inbox/items/test-uuid')).toBeDefined();
   });
 
@@ -599,5 +622,123 @@ describe('saveAsBookmark article copy', () => {
     expect(result.articlePath).toBeUndefined();
     const stored = JSON.parse(putTo('/inbox/items/test-uuid')?.[1].body);
     expect(stored.articlePath).toBeUndefined();
+  });
+});
+
+describe('savePageText', () => {
+  const bookmark = {
+    id: 'test-uuid',
+    type: 'bookmark' as const,
+    title: 'A listing',
+    url: 'https://example.com/',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    articleChecked: '2026-01-01T00:00:00.000Z',
+  };
+  const text = { title: 'A listing', markdown: 'Some text.', words: 80 };
+  const savedAt = '2026-01-01T00:00:05.000Z';
+
+  /** Storage that holds `stored` as the bookmark, and accepts every PUT. */
+  function storageHolding(stored: unknown) {
+    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? { ok: true, status: 200 }
+        : stored === undefined
+          ? { ok: false, status: 404 }
+          : { ok: true, status: 200, json: async () => stored },
+    );
+  }
+  const puts = () =>
+    mockFetch.mock.calls
+      .filter(([, init]) => init?.method === 'PUT')
+      .map(([url, init]) => ({
+        path: String(url).replace(/^.*\/inbox\//, ''),
+        init,
+      }));
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('stores the text, then points the bookmark as it now stands at it', async () => {
+    // The web app filed the bookmark since it was saved.
+    storageHolding({ ...bookmark, collectionId: 'c1' });
+    const words = await savePageText({
+      rs: makeRS(),
+      bookmark,
+      readText: async () => text,
+      savedAt,
+    });
+
+    expect(words).toBe(80);
+    const [file, item] = puts();
+    expect(file.path).toBe('files/test-uuid.article.md');
+    expect(file.init.headers['Content-Type']).toBe(
+      'text/markdown; charset=utf-8',
+    );
+    expect(new TextDecoder().decode(file.init.body)).toBe('Some text.');
+    expect(item.path).toBe('items/test-uuid');
+    const stored = JSON.parse(item.init.body);
+    expect(stored).toMatchObject({
+      collectionId: 'c1',
+      articlePath: 'files/test-uuid.article.md',
+      articleWords: 80,
+      articleSavedAt: savedAt,
+    });
+    // It has a copy now: "read and turned down" no longer holds.
+    expect(stored).not.toHaveProperty('articleChecked');
+  });
+
+  it('stores nothing when the page has no text to keep', async () => {
+    storageHolding(bookmark);
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => null,
+        savedAt,
+      }),
+    ).resolves.toBe(0);
+    expect(puts()).toEqual([]);
+  });
+
+  it('does not bring back a bookmark deleted since it was saved', async () => {
+    storageHolding(undefined);
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => text,
+        savedAt,
+      }),
+    ).rejects.toThrow('changed');
+    expect(puts()).toEqual([]);
+  });
+
+  it('does not attach the text to a bookmark whose address was changed', async () => {
+    storageHolding({ ...bookmark, url: 'https://example.com/elsewhere' });
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => text,
+        savedAt,
+      }),
+    ).rejects.toThrow('changed');
+    expect(puts()).toEqual([]);
+  });
+
+  it('leaves a copy another client stored meanwhile alone', async () => {
+    storageHolding({
+      ...bookmark,
+      articlePath: 'files/test-uuid.article.md',
+      articleWords: 1200,
+    });
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => text,
+        savedAt,
+      }),
+    ).resolves.toBe(1200);
+    expect(puts()).toEqual([]);
   });
 });

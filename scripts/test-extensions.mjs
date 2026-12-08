@@ -31,6 +31,13 @@ const paragraph =
 // A page with an article on it: long enough to keep, with a relative link
 // and an image, so the saved copy can be checked for both.
 const longRead = `<!doctype html><html><head><title>The slow way across</title><meta property="og:type" content="article"></head><body><nav><a href="/">Home</a></nav><article><h1>The slow way across</h1><p>${paragraph.repeat(3)}<a href="/archive">the archive</a></p><p><img src="/sample.png" alt="The ferry"></p><p>${paragraph.repeat(4)}</p><p>${paragraph.repeat(4)}</p></article><footer>Fictional Gazette</footer></body></html>`;
+// A page with some text that does not read as an article: too short to be
+// kept on its own, enough to keep when asked.
+const shortRead = `<!doctype html><html><head><title>Sailing times</title></head><body><main><h1>Sailing times</h1><p>${paragraph.repeat(4)}</p></main></body></html>`;
+// Another article, for a tab that moves on while the popup is open.
+const movedTo = longRead
+  .replaceAll('The slow way across', 'Somewhere else entirely')
+  .replaceAll('ferry', 'tram');
 const server = createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -71,9 +78,25 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(userSettings));
     return;
   }
-  if (req.url === '/long-read') {
+  if (req.url.startsWith('/storage/inbox/items/')) {
+    // An item as last uploaded, as a storage server would return it.
+    const stored = uploads.findLast((upload) => upload.path === req.url);
+    if (!stored) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(stored.body);
+    return;
+  }
+  const pages = {
+    '/long-read': longRead,
+    '/short-read': shortRead,
+    '/moved': movedTo,
+  };
+  if (pages[req.url]) {
     res.setHeader('Content-Type', 'text/html');
-    res.end(longRead);
+    res.end(pages[req.url]);
     return;
   }
   if (req.url === '/sample.png') {
@@ -120,7 +143,9 @@ async function launch(target, binary, temporary) {
     // The toolbar popup is a real popup over the active tab, which is the
     // only way the extension sees the page being saved. Playwright does not
     // list it as a page, so it is driven over the DevTools protocol.
-    const saveFromToolbar = async (url) => {
+    // `moveTo` sends the tab elsewhere once the popup is up, before Save.
+    // `keepText` presses the saved screen's offer to keep the page's text.
+    const saveFromToolbar = async (url, { moveTo, keepText } = {}) => {
       const tab = await context.newPage();
       try {
         await tab.goto(url);
@@ -194,8 +219,19 @@ async function launch(target, binary, temporary) {
         await until(
           `document.querySelector('input[placeholder="Title"]')?.value.length > 0`,
         );
+        if (moveTo) await tab.goto(moveTo);
         await popup(`document.querySelector('button[type="submit"]').click()`);
         await until(`!!document.querySelector('.saved')`);
+        const savedText = await popup(
+          `document.querySelector('.saved').innerText`,
+        );
+        if (!keepText) return savedText;
+        assert.match(savedText, /doesn’t read as an article/);
+        await popup(`document.querySelector('.saved .btn-secondary').click()`);
+        // Either the text was kept, or the popup says why not.
+        await until(
+          `!document.querySelector('.saved .btn-secondary') || !!document.querySelector('.saved .error')`,
+        );
         return await popup(`document.querySelector('.saved').innerText`);
       } finally {
         await tab.close();
@@ -350,6 +386,8 @@ try {
       }, `${base}/long-read`);
       assert.match(pageHtml.html, /The ferry leaves at seven/);
       assert.equal(pageHtml.baseUrl, `${base}/long-read`);
+      // And says which page it is, so the popup can tell a tab that moved.
+      assert.equal(pageHtml.url, `${base}/long-read`);
       await browser.goto(popupUrl);
       await browser.fill('input[placeholder="Title"]', 'Weekend reading');
       await browser.fill('input[placeholder="URL"]', `${base}/article`);
@@ -364,6 +402,10 @@ try {
       assert.equal(bookmark.title, 'Weekend reading');
       assert.match(bookmark.body, /Read this over the weekend/);
       assert.doesNotMatch(bookmark.description ?? '', /Read this/);
+      // The popup closes itself two seconds after a save, and here it is
+      // open as an ordinary tab: move that tab on before the timer fires,
+      // or the page the rest of this run drives goes away.
+      await browser.goto('about:blank');
       if (browser.saveFromToolbar) {
         // Saving an article page from the toolbar keeps its text as a file
         // of its own, uploaded before the bookmark that points at it.
@@ -390,11 +432,59 @@ try {
         assert(saved.articleWords > 200);
         assert.equal(saved.body, undefined);
 
-        // A page with no article on it saves as a plain bookmark.
-        const beforePlain = uploads.length;
-        await browser.saveFromToolbar(`${base}/article`);
-        assert.equal(uploads.length, beforePlain + 1);
-        assert.equal(JSON.parse(uploads.at(-1).body).articlePath, undefined);
+        // A page that does not read as an article saves as a plain
+        // bookmark, marked as looked at, and the popup offers its text.
+        const beforeShort = uploads.length;
+        const declined = await browser.saveFromToolbar(`${base}/short-read`);
+        assert.match(declined, /doesn’t read as an article/);
+        assert.match(declined, /Keep its text anyway/);
+        assert.equal(uploads.length, beforeShort + 1);
+        const plain = JSON.parse(uploads.at(-1).body);
+        assert.equal(plain.articlePath, undefined);
+        assert.equal(plain.articleChecked, plain.createdAt);
+
+        // Taking the offer uploads the text, then the bookmark again with
+        // the pointer and without the "looked at" mark.
+        const beforeKept = uploads.length;
+        const kept = await browser.saveFromToolbar(`${base}/short-read`, {
+          keepText: true,
+        });
+        assert.match(kept, /Page text saved \(\d+ words\)/);
+        const [first, keptFile, second] = uploads.slice(beforeKept);
+        assert.equal(uploads.length, beforeKept + 3);
+        assert.equal(JSON.parse(first.body).articlePath, undefined);
+        assert.match(keptFile.path, /\.article\.md$/);
+        assert.match(keptFile.body.toString('utf8'), /nobody on the quay/);
+        const keptItem = JSON.parse(second.body);
+        assert.equal(second.path, first.path);
+        assert.equal(`/storage/inbox/${keptItem.articlePath}`, keptFile.path);
+        assert(keptItem.articleWords >= 50 && keptItem.articleWords < 200);
+        assert.equal(keptItem.articleChecked, undefined);
+        assert.equal(keptItem.id, JSON.parse(first.body).id);
+
+        // A page with next to no text has none to keep, and the popup
+        // says so instead of uploading anything.
+        const beforeEmpty = uploads.length;
+        const empty = await browser.saveFromToolbar(`${base}/article`, {
+          keepText: true,
+        });
+        assert.match(empty, /This page has no text to keep/);
+        assert.equal(uploads.length, beforeEmpty + 1);
+
+        // The tab moves to another article while the popup is open. What
+        // is saved is the address the popup opened on, so the new page's
+        // text must not be attached to it; nothing is claimed about the
+        // saved address either, so the web app can still fetch it.
+        const beforeMoved = uploads.length;
+        const moved = await browser.saveFromToolbar(`${base}/long-read`, {
+          moveTo: `${base}/moved`,
+        });
+        assert.doesNotMatch(moved, /text saved|read as an article/);
+        assert.equal(uploads.length, beforeMoved + 1);
+        const movedItem = JSON.parse(uploads.at(-1).body);
+        assert.equal(movedItem.url, `${base}/long-read`);
+        assert.equal(movedItem.articlePath, undefined);
+        assert.equal(movedItem.articleChecked, undefined);
 
         // With the setting off, the article page saves as a plain bookmark.
         userSettings = { saveArticleText: false };

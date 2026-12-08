@@ -1,5 +1,8 @@
 import {
+  ARTICLE_MIME_TYPE,
+  type ArticleCopyFields,
   applySchedule,
+  articleFilePath,
   type BookmarkItem,
   eventSchedule,
   type ImageItem,
@@ -207,30 +210,20 @@ export async function saveAsBookmark(
   // A text copy of the article, stored as a file of its own before the
   // bookmark that points at it. Like the image, it is a bonus: a page with
   // no article, or a failed upload, still saves the bookmark.
-  let article: Pick<
-    BookmarkItem,
-    'articlePath' | 'articleWords' | 'articleSavedAt'
-  > = {};
+  let article: ArticleCopyFields & Pick<BookmarkItem, 'articleChecked'> = {};
   // On unless turned off, but only once the settings have been read: a
   // failed request must not upload page text for someone who turned it off.
   if (readArticle && settingsRead && settings.saveArticleText !== false) {
     try {
       const extracted = await readArticle();
-      if (extracted) {
-        const articlePath = `files/${id}.article.md`;
-        await rs.storeFile(
-          articlePath,
-          new TextEncoder().encode(extracted.markdown).buffer as ArrayBuffer,
-          'text/markdown; charset=utf-8',
-        );
-        article = {
-          articlePath,
-          articleWords: extracted.words,
-          articleSavedAt: createdAt,
-        };
-      }
+      article = extracted
+        ? await storeArticleCopy(rs, id, extracted, createdAt)
+        : // The page was read and is not an article. Said on the bookmark,
+          // so the web app does not fetch the page to ask again.
+          { articleChecked: createdAt };
     } catch {
-      // The bookmark is saved without its article.
+      // The bookmark is saved without its article. Nothing is known about
+      // the page, so the web app may still fetch it.
     }
   }
 
@@ -261,6 +254,61 @@ export async function saveAsBookmark(
   if (schedule) item = applySchedule(item, schedule);
   await rs.store(item);
   return item;
+}
+
+/** Upload `extracted` as the article copy of bookmark `id`. */
+async function storeArticleCopy(
+  rs: DirectRS,
+  id: string,
+  extracted: ExtractedArticle,
+  savedAt: string,
+): Promise<ArticleCopyFields> {
+  const articlePath = articleFilePath(id);
+  await rs.storeFile(
+    articlePath,
+    new TextEncoder().encode(extracted.markdown).buffer as ArrayBuffer,
+    ARTICLE_MIME_TYPE,
+  );
+  return {
+    articlePath,
+    articleWords: extracted.words,
+    articleSavedAt: savedAt,
+  };
+}
+
+export interface SavePageTextParams {
+  rs: DirectRS;
+  /** The bookmark as it was saved a moment ago. */
+  bookmark: BookmarkItem;
+  /** Reads the open page's text, article or not; null when it has none. */
+  readText: () => Promise<ExtractedArticle | null>;
+  savedAt: string;
+}
+
+/**
+ * Keep the text of a page that was saved without it, because the person
+ * asked for it after the page was turned down as an article. Returns how
+ * many words the bookmark's copy has, 0 when the page has no text to keep.
+ *
+ * The bookmark is read back first: the web app may have changed it since
+ * the save, and a bookmark deleted there must not come back.
+ */
+export async function savePageText(
+  params: SavePageTextParams,
+): Promise<number> {
+  const { rs, bookmark, readText, savedAt } = params;
+  const extracted = await readText();
+  if (!extracted) return 0;
+  const current = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
+  if (current?.type !== 'bookmark' || current.url !== bookmark.url) {
+    throw new Error('This bookmark has changed since it was saved');
+  }
+  // Another client got there first: its copy stands.
+  if (current.articlePath) return current.articleWords ?? extracted.words;
+  const copy = await storeArticleCopy(rs, bookmark.id, extracted, savedAt);
+  const { articleChecked: _checked, ...rest } = current;
+  await rs.store({ ...rest, ...copy });
+  return extracted.words;
 }
 
 /** Markdown blockquote of `text`, every line prefixed. */

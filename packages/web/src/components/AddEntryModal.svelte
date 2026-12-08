@@ -22,7 +22,8 @@
     sessionPinGeneration,
   } from '../lib/stores';
   import { todoDestinationDefault } from '../lib/todo-destination';
-  import { enrichBookmark, needsEnrichment } from '../lib/enrich';
+  import { fillNewBookmark } from '../lib/article-copy';
+  import { needsEnrichment } from '../lib/enrich';
   import {
     recordCollectionUse,
     type FilingSubject,
@@ -343,8 +344,9 @@
       // the page's metadata in the background. New items only — an edit is
       // the user deliberately setting fields, and the view card offers a
       // manual fetch for older bookmarks.
-      if (!isEdit && item.type === 'bookmark' && needsEnrichment(item)) {
-        void enrichBookmark(item).catch(() => {});
+      // A new link's article is kept too, after the preview.
+      if (!isEdit && item.type === 'bookmark') {
+        void fillNewBookmark(item, needsEnrichment(item));
       }
       onclose();
     } catch (e) {
