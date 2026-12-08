@@ -296,6 +296,7 @@
       return;
     }
     if (!item.articlePath) return;
+    const url = item.url;
     articleAction = 'checking';
     articleOffer = null;
     articleActionError = '';
@@ -304,6 +305,9 @@
         fetchBookmarkArticle(item),
         loadArticleText(item.articlePath),
       ]);
+      // The address was edited while the page was fetched: what came back
+      // is another page's text, and must not be offered for this one.
+      if (item.url !== url) return;
       if (!fresh) {
         articleAction = 'failed';
         articleActionError = navigator.onLine
@@ -316,7 +320,8 @@
         articleAction = '';
       }
     } catch (e) {
-      console.warn('Fetching the article again failed:', item.url, e);
+      console.warn('Fetching the article again failed:', url, e);
+      if (item.url !== url) return;
       articleAction = 'failed';
       articleActionError =
         e instanceof ArticleFetchError
@@ -327,7 +332,7 @@
 
   async function replaceArticle() {
     const fresh = articleOffer;
-    if (!fresh) return;
+    if (!fresh || articleAction === 'replacing') return;
     articleAction = 'replacing';
     try {
       await storeBookmarkArticle(item, fresh, true);
@@ -585,7 +590,9 @@
       </p>
     {/if}
     <div class="article-tools" role="status">
-      {#if articleOffer}
+      {#if articleAction === 'replacing'}
+        <span class="status-text">Replacing the saved text…</span>
+      {:else if articleOffer}
         <span class="status-text"
           >The page{articleOffer.archived ? '’s archived copy' : ''} now has
           {articleOffer.words.toLocaleString()} words{articleOffer.partial
@@ -602,8 +609,6 @@
         >
       {:else if articleAction === 'checking'}
         <span class="status-text">Fetching the article…</span>
-      {:else if articleAction === 'replacing'}
-        <span class="status-text">Replacing the saved text…</span>
       {:else if articleAction === 'removing'}
         <span class="status-text">Removing the saved text…</span>
       {:else if articleAction === 'confirm-remove'}

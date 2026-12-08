@@ -130,7 +130,9 @@
   async function readArticle(anyText = false) {
     if (!tabId) return null;
     const page = await browser.tabs.sendMessage(tabId, { type: 'get-page-html' });
-    if (!page?.html) return null;
+    // No page to read (not a web page, or too large to hand over) is not
+    // "a page with no article": nothing was learned about it.
+    if (!page?.html) throw new Error('This page could not be read');
     // The tab can move on while the popup is open (a redirect, a
     // single-page app changing route). Text is kept only from the page the
     // popup opened on: that is the page whose address is being saved. This

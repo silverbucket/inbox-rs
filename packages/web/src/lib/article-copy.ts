@@ -40,6 +40,7 @@ import {
   removeFile,
   restoring,
   storeArticleText,
+  syncedThisSession,
   updateItem,
   userSettings,
 } from './stores';
@@ -170,13 +171,25 @@ function addressToFetch(url: string): string | null {
   }
 }
 
+/** True while `live` is still the bookmark `item` was, at the same address. */
+function sameLink(item: BookmarkItem) {
+  return (live: InboxItem | undefined): live is BookmarkItem =>
+    live?.type === 'bookmark' && live.url === item.url;
+}
+
 /**
- * Fetch the article behind a bookmark. Null when copies are turned off,
- * this device is offline, or the link preview service cannot fetch
- * articles. Rejects when the fetch failed.
+ * Fetch the article behind a bookmark. Null when nothing was sent: copies
+ * are turned off, this device is offline, the link preview service cannot
+ * fetch articles, or the bookmark is no longer `wanted`. Rejects when the
+ * fetch failed.
+ *
+ * A request waits its turn behind others, and a lot can change meanwhile:
+ * the switches, the service, the bookmark itself. All of it is looked at
+ * again when the turn comes, right before the address is sent.
  */
 export async function fetchBookmarkArticle(
   item: BookmarkItem,
+  wanted: (live: InboxItem | undefined) => boolean = sameLink(item),
 ): Promise<FetchedArticle | null> {
   if (!articleCopiesEnabled() || !navigator.onLine) return null;
   const endpoint = resolveSockethubEndpoint();
@@ -187,7 +200,13 @@ export async function fetchBookmarkArticle(
   }
   articleFetches.update((ids) => new Set(ids).add(item.id));
   try {
-    return await inFetchQueue(() => fetchArticle(address, endpoint));
+    return await inFetchQueue(async () =>
+      articleCopiesEnabled() &&
+      resolveSockethubEndpoint() === endpoint &&
+      wanted(get(items)[item.id])
+        ? fetchArticle(address, endpoint)
+        : null,
+    );
   } finally {
     articleFetches.update((ids) => {
       const rest = new Set(ids);
@@ -297,9 +316,14 @@ async function keepArticle(
 ): Promise<ArticleKeep> {
   const held = unsure.get(item.id);
   let article = asked && held?.url === item.url ? held.article : null;
+  // Still worth fetching for: the same link, without a copy, and on its
+  // own only while nobody has looked at it.
+  const same = sameLink(item);
+  const wanted = (live: InboxItem | undefined) =>
+    same(live) && !live.articlePath && (asked || !live.articleChecked);
   if (!article) {
     try {
-      article = await fetchBookmarkArticle(item);
+      article = await fetchBookmarkArticle(item, wanted);
     } catch (e) {
       const failure = failureOf(e);
       note(item, failure);
@@ -307,7 +331,7 @@ async function keepArticle(
       throw e;
     }
   }
-  if (!article) return 'unavailable';
+  if (!article) return wanted(get(items)[item.id]) ? 'unavailable' : 'gone';
   if (!asked && article.confidence !== 'high') {
     unsure.set(item.id, { url: item.url, article });
     note(item, 'unsure');
@@ -351,9 +375,16 @@ export function keepBookmarkArticle(
       : running;
   }
   attempted.add(item.id);
-  const run = keepArticle(item, asked).finally(() => {
-    if (inFlight.get(item.id) === run) inFlight.delete(item.id);
-  });
+  const run = keepArticle(item, asked)
+    .then((result) => {
+      // Nothing was sent (offline, turned off, not offered): the bookmark
+      // has not been tried, and the catch-up may take it up later.
+      if (result === 'unavailable') attempted.delete(item.id);
+      return result;
+    })
+    .finally(() => {
+      if (inFlight.get(item.id) === run) inFlight.delete(item.id);
+    });
   inFlight.set(item.id, run);
   return run;
 }
@@ -425,7 +456,10 @@ function isRecent(item: BookmarkItem, now: number): boolean {
 }
 
 async function catchUp(): Promise<void> {
-  if (get(restoring) || !articleCopiesEnabled() || !navigator.onLine) return;
+  // Not before this session has synced: the opt-out may have been set on
+  // another device, and this one would act on what it last knew.
+  if (get(restoring) || !get(syncedThisSession)) return;
+  if (!articleCopiesEnabled() || !navigator.onLine) return;
   const now = Date.now();
   const waiting = Object.values(get(items)).filter(
     (item): item is BookmarkItem =>
@@ -479,6 +513,7 @@ export function startArticleCatchUp(): () => void {
   const stops = [
     items.subscribe(schedule),
     restoring.subscribe(schedule),
+    syncedThisSession.subscribe(schedule),
     userSettings.subscribe(schedule),
   ];
   window.addEventListener('online', schedule);

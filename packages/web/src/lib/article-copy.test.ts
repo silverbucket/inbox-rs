@@ -26,6 +26,7 @@ const {
     items: {} as Record<string, unknown>,
     settings: {} as Record<string, unknown>,
     restoring: false,
+    synced: true,
     listeners: new Set<() => void>(),
     previews: true,
   },
@@ -52,6 +53,7 @@ vi.mock('./stores', () => {
     items: readable(() => state.items),
     userSettings: readable(() => state.settings),
     restoring: readable(() => state.restoring),
+    syncedThisSession: readable(() => state.synced),
     updateItem: async (id: string, update: (c: unknown) => unknown) => {
       const next = update(state.items[id]);
       if (next) state.items = { ...state.items, [id]: next };
@@ -128,6 +130,7 @@ afterEach(() => {
   state.items = {};
   state.settings = {};
   state.restoring = false;
+  state.synced = true;
   state.previews = true;
   state.listeners.clear();
   articleNotes.set({});
@@ -301,6 +304,55 @@ describe('keepBookmarkArticle', () => {
     expect(fetchArticle).not.toHaveBeenCalled();
   });
 
+  it('sends nothing when copies were turned off while the request waited its turn', async () => {
+    // The first fetch holds the queue; the switch goes off before the
+    // second one's turn comes.
+    let release: () => void = () => {};
+    fetchArticle.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(article());
+        }),
+    );
+    const first = keepBookmarkArticle(bookmark());
+    const waiting = bookmark();
+    const second = keepBookmarkArticle(waiting);
+    await vi.advanceTimersByTimeAsync(0);
+    state.settings = { saveArticleText: false };
+    release();
+    await first;
+    await expect(second).resolves.toBe('unavailable');
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+    expect(live(waiting).articlePath).toBeUndefined();
+  });
+
+  it('sends nothing for a bookmark deleted, or looked at elsewhere, while the request waited', async () => {
+    let release: () => void = () => {};
+    fetchArticle.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(article());
+        }),
+    );
+    const first = keepBookmarkArticle(bookmark());
+    const deleted = bookmark();
+    const checked = bookmark();
+    const results = [
+      keepBookmarkArticle(deleted),
+      keepBookmarkArticle(checked),
+    ];
+    await vi.advanceTimersByTimeAsync(0);
+    const { [deleted.id]: _gone, ...rest } = state.items;
+    state.items = {
+      ...rest,
+      [checked.id]: { ...checked, articleChecked: NOW },
+    };
+    release();
+    await first;
+    await expect(Promise.all(results)).resolves.toEqual(['gone', 'gone']);
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a bookmark that already has a copy alone', async () => {
     const item = bookmark({ articlePath: 'files/x.article.md' });
     await expect(keepBookmarkArticle(item)).resolves.toBe('gone');
@@ -461,6 +513,17 @@ describe('fillNewBookmark', () => {
     warn.mockRestore();
   });
 
+  it('sends nothing for a capture undone while its preview was fetched', async () => {
+    const item = bookmark();
+    enrichBookmark.mockImplementation(async () => {
+      const { [item.id]: _undone, ...rest } = state.items;
+      state.items = rest;
+      return 'none';
+    });
+    await fillNewBookmark(item);
+    expect(fetchArticle).not.toHaveBeenCalled();
+  });
+
   it('can skip the preview', async () => {
     await fillNewBookmark(bookmark(), false);
     expect(enrichBookmark).not.toHaveBeenCalled();
@@ -543,6 +606,44 @@ describe('startArticleCatchUp', () => {
     await vi.advanceTimersByTimeAsync(3100);
     stop();
     expect(live(waiting).articlePath).toBeDefined();
+  });
+
+  it('waits for this session to sync: the opt-out may have been set on another device', async () => {
+    state.synced = false;
+    const stop = startArticleCatchUp();
+    const waiting = bookmark();
+    announce();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(canFetchArticles).not.toHaveBeenCalled();
+    expect(fetchArticle).not.toHaveBeenCalled();
+
+    // The sync delivers the switch turned off: still nothing.
+    state.synced = true;
+    state.settings = { saveArticleText: false };
+    announce();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(fetchArticle).not.toHaveBeenCalled();
+
+    state.settings = {};
+    announce();
+    await vi.advanceTimersByTimeAsync(3100);
+    stop();
+    expect(live(waiting).articlePath).toBeDefined();
+  });
+
+  it('takes up a link captured while offline once the connection is back', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const stop = startArticleCatchUp();
+    const item = bookmark();
+    await fillNewBookmark(item, false);
+    expect(fetchArticle).not.toHaveBeenCalled();
+
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(3100);
+    stop();
+    online.mockRestore();
+    expect(live(item).articlePath).toBeDefined();
   });
 
   it('asks the link preview service nothing while no link is waiting', async () => {

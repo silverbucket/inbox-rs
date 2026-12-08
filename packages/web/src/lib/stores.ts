@@ -94,6 +94,13 @@ const startup = createRestoring({
 export const restoring = startup.restoring;
 rs.on('not-connected', startup.sessionSettled);
 export const syncing = writable(false);
+/**
+ * False from the moment a storage account connects until its first sync
+ * of this session has finished; true with no account. Until then this
+ * device may still hold settings another device has since changed, so
+ * nothing that depends on a setting being on should start by itself.
+ */
+export const syncedThisSession = writable(true);
 // Keep the account and local data intact while authorization needs renewal.
 export const authorizationRequired = writable(false);
 /** The browser's own online/offline signal, independent of the RS connection. */
@@ -583,7 +590,11 @@ rs.on('wire-done', () => {
   hideSync();
   markMigrationAlertReady();
 });
-rs.on('sync-done', () => {
+rs.on('sync-done', (event: unknown) => {
+  // A sync that was cut short has not delivered everything.
+  if ((event as { completed?: boolean } | undefined)?.completed !== false) {
+    syncedThisSession.set(true);
+  }
   if (awaitingFirstSync) {
     awaitingFirstSync = false;
     // Synced items sit in the change buffer briefly; land them first.
@@ -620,6 +631,7 @@ let awaitingFirstSync = false;
 
 rs.on('connected', async () => {
   awaitingFirstSync = true;
+  syncedThisSession.set(false);
   storageReachable.set(true);
   authorizationRequired.set(false);
   connected.set(true);
@@ -644,6 +656,7 @@ rs.on('connected', async () => {
 
 rs.on('disconnected', () => {
   startup.sessionSettled();
+  syncedThisSession.set(true);
   stopSyncIndicator();
   storageReachable.set(true);
   authorizationRequired.set(false);

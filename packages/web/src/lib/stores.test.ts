@@ -122,6 +122,7 @@ import {
   storeCollection,
   storeGroup,
   storeItem,
+  syncedThisSession,
   syncing,
   todoItems,
   toggleCollectionFilter,
@@ -3912,5 +3913,28 @@ describe('updateUserSettings', () => {
       saveArticleText: false,
       theme: 'light',
     });
+  });
+});
+
+describe('syncedThisSession', () => {
+  afterEach(() => {
+    emitRsEvent('disconnected');
+  });
+
+  it('is false from connecting until a sync has finished', () => {
+    expect(get(syncedThisSession)).toBe(true);
+    emitRsEvent('connected');
+    expect(get(syncedThisSession)).toBe(false);
+    // Cut short: not everything has arrived.
+    emitRsEvent('sync-done', { completed: false });
+    expect(get(syncedThisSession)).toBe(false);
+    emitRsEvent('sync-done', { completed: true });
+    expect(get(syncedThisSession)).toBe(true);
+  });
+
+  it('is true again with no account', () => {
+    emitRsEvent('connected');
+    emitRsEvent('disconnected');
+    expect(get(syncedThisSession)).toBe(true);
   });
 });
