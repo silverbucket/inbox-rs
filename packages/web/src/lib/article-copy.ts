@@ -202,6 +202,7 @@ export async function fetchBookmarkArticle(
   try {
     return await inFetchQueue(async () =>
       articleCopiesEnabled() &&
+      navigator.onLine &&
       resolveSockethubEndpoint() === endpoint &&
       wanted(get(items)[item.id])
         ? fetchArticle(address, endpoint)
@@ -247,6 +248,10 @@ export async function storeBookmarkArticle(
     current?.type === 'bookmark' &&
     current.url === item.url &&
     (replace || !current.articlePath);
+  // A copy being removed is deleted on the server after its pointer is
+  // gone. Storing under the same path must wait for that, or the delete
+  // could land on the new file.
+  await removals.get(item.id);
   const before = get(items)[item.id];
   if (!wanted(before)) return false;
   await storeArticleText(path, article.markdown, before.articlePath === path);
@@ -389,6 +394,9 @@ export function keepBookmarkArticle(
   return run;
 }
 
+/** Removals still deleting their file, by bookmark id. Never reject. */
+const removals = new Map<string, Promise<unknown>>();
+
 /**
  * Remove a bookmark's article copy: the pointer first, so a card never
  * offers a file that is already gone. The bookmark is marked as looked at,
@@ -407,7 +415,11 @@ export async function removeBookmarkArticle(
     };
   });
   if (!updated || !path) return false;
-  await removeFile(path);
+  const deleting = removeFile(path).finally(() => {
+    if (removals.get(item.id) === deleting) removals.delete(item.id);
+  });
+  removals.set(item.id, deleting);
+  await deleting;
   forgetSearchText(item.id);
   return true;
 }

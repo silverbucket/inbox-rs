@@ -478,6 +478,35 @@ describe('removeBookmarkArticle', () => {
     expect(removeFile).toHaveBeenCalledWith('files/a.article.md');
   });
 
+  it('a save right after a removal waits until the old file is deleted', async () => {
+    const item = bookmark({ articlePath: 'files/a.article.md' });
+    const order: string[] = [];
+    let deleted: () => void = () => {};
+    removeFile.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          deleted = () => {
+            order.push('delete');
+            resolve();
+          };
+        }),
+    );
+    storeArticleText.mockImplementation(async () => {
+      order.push('store');
+    });
+    const removing = removeBookmarkArticle(item);
+    await vi.advanceTimersByTimeAsync(0);
+    // The pointer is gone, so the card already offers to save again.
+    expect(live(item).articlePath).toBeUndefined();
+    const saving = keepBookmarkArticle(live(item), true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual([]);
+    deleted();
+    await removing;
+    await expect(saving).resolves.toBe('saved');
+    expect(order).toEqual(['delete', 'store']);
+  });
+
   it('does nothing for a bookmark without a copy', async () => {
     await expect(removeBookmarkArticle(bookmark())).resolves.toBe(false);
     expect(removeFile).not.toHaveBeenCalled();
@@ -628,6 +657,34 @@ describe('startArticleCatchUp', () => {
     announce();
     await vi.advanceTimersByTimeAsync(3100);
     stop();
+    expect(live(waiting).articlePath).toBeDefined();
+  });
+
+  it('takes up a link whose request was still waiting when the connection dropped', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    let release: () => void = () => {};
+    fetchArticle.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(article());
+        }),
+    );
+    const stop = startArticleCatchUp();
+    const first = keepBookmarkArticle(bookmark());
+    const waiting = bookmark();
+    const second = keepBookmarkArticle(waiting);
+    await vi.advanceTimersByTimeAsync(0);
+    online.mockReturnValue(false);
+    release();
+    await first;
+    await expect(second).resolves.toBe('unavailable');
+    expect(fetchArticle).toHaveBeenCalledTimes(1);
+
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(3100);
+    stop();
+    online.mockRestore();
     expect(live(waiting).articlePath).toBeDefined();
   });
 
