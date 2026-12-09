@@ -15,6 +15,8 @@ const { mockRs, mockInbox } = vi.hoisted(() => {
     getConfig: vi.fn().mockResolvedValue({}),
     getAllCollections: vi.fn().mockResolvedValue({}),
     getAllGroups: vi.fn().mockResolvedValue({}),
+    getAllColumnSets: vi.fn().mockResolvedValue({}),
+    storeColumnSet: vi.fn().mockResolvedValue(undefined),
     onChange: vi.fn(),
     store: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
@@ -122,6 +124,7 @@ import {
   spliceIntoOrder,
   storeArticleText,
   storeCollection,
+  storedColumnSets,
   storeGroup,
   storeItem,
   syncedThisSession,
@@ -2736,18 +2739,16 @@ describe('visibleTodos', () => {
       work: makeCollection('work', 'g1'),
     });
     groups.set({ g1: makeGroup('g1', ['movies', 'work']) });
-    appConfig.set({
-      columnSets: [
-        {
-          id: 'watch',
-          name: 'Watch list',
-          createdAt: '2026-01-01T00:00:00.000Z',
-          columns: [
-            { id: 'unsorted', name: 'Unsorted', color: '#888' },
-            { id: 'want', name: 'Want to watch', color: '#d97706' },
-          ],
-        },
-      ],
+    storedColumnSets.set({
+      watch: {
+        id: 'watch',
+        name: 'Watch list',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        columns: [
+          { id: 'unsorted', name: 'Unsorted', color: '#888' },
+          { id: 'want', name: 'Want to watch', color: '#d97706' },
+        ],
+      },
     });
 
     const shown = get(visibleTodos);
@@ -3955,6 +3956,30 @@ describe('syncedThisSession', () => {
     emitRsEvent('connected');
     emitRsEvent('disconnected');
     expect(get(syncedThisSession)).toBe(true);
+  });
+});
+
+describe('moving boards out of config/app', () => {
+  afterEach(() => {
+    emitRsEvent('disconnected');
+  });
+
+  it('copies them once this session has synced, so the list is the server one', async () => {
+    const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
+    mockInbox.storeColumnSet.mockClear();
+    emitRsEvent('connected');
+    await vi.waitFor(() => expect(get(connected)).toBe(true));
+    appConfig.set({ columnSets: [board] });
+    await Promise.resolve();
+    expect(mockInbox.storeColumnSet).not.toHaveBeenCalled();
+
+    emitRsEvent('sync-done', { completed: true });
+    await vi.waitFor(() => expect(get(appConfig).columnSetsMoved).toBe(true));
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledTimes(1);
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledWith(board);
+    expect(get(storedColumnSets)).toEqual({ s1: board });
+    // The old list stays for older versions.
+    expect(get(appConfig).columnSets).toEqual([board]);
   });
 });
 

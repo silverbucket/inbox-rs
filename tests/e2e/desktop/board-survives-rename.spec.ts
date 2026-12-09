@@ -8,27 +8,10 @@
  * collections other specs leave in the shared account must not be there.
  */
 
-import type { Collection } from '@inbox-rs/rs-module';
-import {
-  ARMADIETTO_ORIGIN,
-  getInboxFolder,
-  type RsUser,
-} from '../helpers/armadietto';
+import type { Collection, ColumnSet } from '@inbox-rs/rs-module';
+import { getInboxFolder } from '../helpers/armadietto';
 import { expect, test } from '../helpers/fixtures';
 import { seedRsSession } from '../helpers/pwa';
-
-async function serverConfig(user: RsUser, token: string) {
-  const r = await fetch(
-    `${ARMADIETTO_ORIGIN}/storage/${user.username}/inbox/config/app`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  return r.ok
-    ? ((await r.json()) as {
-        columnSets?: Array<{ id: string; name: string }>;
-        collectionViews?: Record<string, string>;
-      })
-    : {};
-}
 
 test('renaming a collection keeps its board and column set', async ({
   context,
@@ -90,8 +73,8 @@ test('renaming a collection keeps its board and column set', async ({
           'collections',
         );
         const col = cols.find((c) => c.name === after);
-        const config = await serverConfig(rsUser, rsToken);
-        const set = config.columnSets?.find((s) => s.name === setName);
+        const sets = await getInboxFolder<ColumnSet>(rsUser, rsToken, 'boards');
+        const set = sets.find((s) => s.name === setName);
         return {
           renamed: !!col,
           onSet: !!set && col?.boardSetId === set.id,

@@ -28,6 +28,7 @@ vi.mock('../lib/stores', async () => {
     collectionItems: writable({}),
     sortedGroups: writable([]),
     appConfig: writable({}),
+    storedColumnSets: writable({}),
     groups: writable({}),
     collections: writable({}),
     groupCollections: writable({}),

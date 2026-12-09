@@ -239,6 +239,30 @@ export const userSettingsSchema = {
   },
 };
 
+/** A board's columns (`boards/<id>`). Collections opt in by `boardSetId`. */
+export const columnSetSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    createdAt: { type: 'string' },
+    columns: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          color: { type: 'string' },
+          done: { type: 'boolean' },
+        },
+        required: ['id', 'name', 'color'],
+      },
+    },
+  },
+  required: ['id', 'name', 'columns', 'createdAt'],
+};
+
 export const appConfigSchema = {
   type: 'object',
   properties: {
@@ -256,31 +280,9 @@ export const appConfigSchema = {
       type: 'string',
       enum: ['today', 'horizon', 'board', 'calendar'],
     },
-    columnSets: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          id: { type: 'string' },
-          name: { type: 'string' },
-          createdAt: { type: 'string' },
-          columns: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                id: { type: 'string' },
-                name: { type: 'string' },
-                color: { type: 'string' },
-                done: { type: 'boolean' },
-              },
-              required: ['id', 'name', 'color'],
-            },
-          },
-        },
-        required: ['id', 'name', 'columns', 'createdAt'],
-      },
-    },
+    /** Where older versions kept boards; see `columnSetSchema`. */
+    columnSets: { type: 'array', items: columnSetSchema },
+    columnSetsMoved: { type: 'boolean' },
     collectionViews: {
       type: 'object',
       additionalProperties: { type: 'string', enum: ['grid', 'list', 'board'] },

@@ -7,6 +7,7 @@ const mockInbox = vi.hoisted(() => ({
   getAll: vi.fn().mockResolvedValue({}),
   getAllCollections: vi.fn().mockResolvedValue({}),
   getAllGroups: vi.fn().mockResolvedValue({}),
+  getAllColumnSets: vi.fn().mockResolvedValue({}),
   getConfig: vi.fn().mockResolvedValue({}),
   getUserSettings: vi.fn().mockResolvedValue({}),
   getFile: vi.fn().mockResolvedValue(undefined),
@@ -18,6 +19,8 @@ const mockInbox = vi.hoisted(() => ({
   removeCollection: vi.fn().mockResolvedValue(undefined),
   storeGroup: vi.fn().mockResolvedValue(undefined),
   removeGroup: vi.fn().mockResolvedValue(undefined),
+  storeColumnSet: vi.fn().mockResolvedValue(undefined),
+  removeColumnSet: vi.fn().mockResolvedValue(undefined),
   setConfig: vi.fn().mockResolvedValue(undefined),
   setUserSettings: vi.fn().mockResolvedValue(undefined),
   onChange: vi.fn(),
@@ -277,7 +280,10 @@ describe('importFromZipBytes', () => {
       manifest.collections.c1,
     );
     expect(mockInbox.store).toHaveBeenCalledWith(manifest.items.n1, undefined);
-    expect(mockInbox.setConfig).toHaveBeenCalledWith(manifest.appConfig);
+    expect(mockInbox.setConfig).toHaveBeenCalledWith({
+      ...manifest.appConfig,
+      columnSetsMoved: true,
+    });
     expect(mockInbox.setUserSettings).toHaveBeenCalledWith(
       manifest.userSettings,
     );
@@ -412,8 +418,33 @@ describe('importFromZipBytes', () => {
 
     await importFromZipBytes(new Uint8Array([1, 2, 3]));
 
-    expect(mockInbox.setConfig).toHaveBeenCalledWith({});
+    expect(mockInbox.setConfig).toHaveBeenCalledWith({
+      columnSetsMoved: true,
+    });
     expect(mockInbox.setUserSettings).toHaveBeenCalledWith({});
+  });
+
+  it('restores boards from a backup made when they lived in the app config', async () => {
+    const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
+    const manifest: ExportManifest = {
+      version: 1,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      items: {},
+      collections: {},
+      groups: {},
+      appConfig: { columnSets: [board] },
+      userSettings: {},
+      files: {},
+    };
+    mockUnzipSync.mockReturnValue(makeUnzipResult(manifest));
+
+    await importFromZipBytes(new Uint8Array([1, 2, 3]));
+
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledWith(board);
+    expect(mockInbox.setConfig).toHaveBeenCalledWith({
+      columnSets: [board],
+      columnSetsMoved: true,
+    });
   });
 });
 
@@ -509,7 +540,10 @@ describe('round-trip', () => {
     expect(imgCall?.[1]).toBeInstanceOf(ArrayBuffer);
     expect(Array.from(new Uint8Array(imgCall?.[1]))).toEqual([1, 2, 3, 4, 5]);
 
-    expect(mockInbox.setConfig).toHaveBeenCalledWith(testConfig);
+    expect(mockInbox.setConfig).toHaveBeenCalledWith({
+      ...testConfig,
+      columnSetsMoved: true,
+    });
     expect(mockInbox.setUserSettings).toHaveBeenCalledWith(testSettings);
 
     // Verify stores were reloaded

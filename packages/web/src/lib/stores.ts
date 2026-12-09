@@ -2,6 +2,7 @@ import type {
   AppConfig,
   Collection,
   CollectionGroup,
+  ColumnSet,
   InboxItem,
   UserSettings,
 } from '@inbox-rs/rs-module';
@@ -158,6 +159,8 @@ export { collections } from './collections-store';
 
 import { collections } from './collections-store';
 export const groups = writable<Record<string, CollectionGroup>>({});
+/** Every board's columns, by set id, as stored in `boards/`. */
+export const storedColumnSets = writable<Record<string, ColumnSet>>({});
 const INITIAL_MIGRATION_ALERT_TIMEOUT_MS = 2500;
 
 function stripMigrationVersion<T>(doc: T): T {
@@ -457,6 +460,15 @@ async function loadGroups() {
   );
 }
 
+async function loadColumnSets() {
+  const inbox = getInbox();
+  return loadEntities<ColumnSet>(
+    () => inbox.getAllColumnSets(),
+    storedColumnSets,
+    'columns',
+  );
+}
+
 async function loadCalendarAccounts() {
   const inbox = getInbox();
   if (typeof inbox?.getAllCalendarAccounts !== 'function') return;
@@ -486,6 +498,7 @@ function runLoaders(): Promise<void> {
     loadUserSettings(),
     loadCollections(),
     loadGroups(),
+    loadColumnSets(),
     loadCalendarAccounts(),
   ])
     .then(() => undefined)
@@ -692,6 +705,7 @@ rs.on('disconnected', () => {
   adoptStoredUserSettings({});
   collections.set({});
   groups.set({});
+  storedColumnSets.set({});
 });
 
 // Wait for `ready` before getAll() — earlier calls sit in `_pendingGPD`
@@ -926,6 +940,25 @@ if (inboxRef) {
         }));
       } else if (!value) {
         groups.update((current) => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+    } else if (path.startsWith('boards/')) {
+      const key = path.slice('boards/'.length);
+      if (value && typeof value === 'object' && 'id' in value) {
+        const set = value as ColumnSet;
+        if (key !== set.id) return;
+        storedColumnSets.update((current) => ({
+          ...current,
+          [key]: {
+            ...set,
+            columns: Array.isArray(set.columns) ? set.columns : [],
+          },
+        }));
+      } else if (!value) {
+        storedColumnSets.update((current) => {
           const next = { ...current };
           delete next[key];
           return next;
@@ -1771,6 +1804,54 @@ export async function storeCollection(collection: Collection) {
   const clean = cleanForStorage(collection);
   await inbox.storeCollection(clean);
   collections.update((current) => ({ ...current, [clean.id]: clean }));
+}
+
+export async function storeColumnSet(set: ColumnSet) {
+  const clean = cleanForStorage(set);
+  await requireInbox().storeColumnSet(clean);
+  storedColumnSets.update((current) => ({ ...current, [clean.id]: clean }));
+}
+
+export async function removeColumnSet(id: string) {
+  await requireInbox().removeColumnSet(id);
+  storedColumnSets.update((current) => {
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
+}
+
+/**
+ * Boards used to live in `config/app`, which every small setting rewrites,
+ * so a board edit could be lost to a fold made on another device. Copy them
+ * to their own documents once. With an account, wait for this session's
+ * first sync, so the list copied is the server's and not an old one that
+ * would bring back a board deleted elsewhere. The old list stays in
+ * `config/app` for older versions of the app.
+ */
+let movingColumnSets = false;
+export async function moveColumnSetsOutOfConfig() {
+  const config = get(appConfig);
+  if (movingColumnSets || config.columnSetsMoved || !config.columnSets?.length)
+    return;
+  if (get(restoring) || !get(syncedThisSession)) return;
+  if (!get(connected) && hasStoredSession()) return;
+  movingColumnSets = true;
+  try {
+    const stored = get(storedColumnSets);
+    for (const set of config.columnSets) {
+      if (!stored[set.id]) await storeColumnSet(set);
+    }
+    await updateConfig({ columnSetsMoved: true });
+  } catch (e) {
+    console.error('[inbox] failed to move boards out of config:', e);
+  } finally {
+    movingColumnSets = false;
+  }
+}
+// Each of these can make the move possible; re-check whenever one changes.
+for (const store of [appConfig, restoring, syncedThisSession, connected]) {
+  store.subscribe(() => void moveColumnSetsOutOfConfig());
 }
 
 export async function setItemArchived(id: string, archived: boolean) {
@@ -2829,6 +2910,7 @@ export const visibleTodos = derived(
     todayStart,
     sessionVisibleTodoIds,
     groups,
+    storedColumnSets,
   ],
   ([
     $allTodos,
@@ -2839,6 +2921,7 @@ export const visibleTodos = derived(
     $todayStart,
     $kept,
     $groups,
+    $columnSets,
   ]) => {
     // A pin bypasses the filter, not archiving: a kept todo whose
     // collection — or its whole group — gets archived mid-session leaves
@@ -2859,7 +2942,7 @@ export const visibleTodos = derived(
         : undefined;
       if (!col?.offPlan) return 'on';
       const set = col.planColumnId
-        ? $config.columnSets?.find((x) => x.id === col.boardSetId)
+        ? $columnSets[col.boardSetId ?? '']
         : undefined;
       return set && columnOf(todo, set) === col.planColumnId
         ? 'someday'

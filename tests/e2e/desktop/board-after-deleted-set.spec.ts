@@ -4,11 +4,11 @@
  * must simply work: no "switch to a different board" step for a board that isn't
  * there, and the collection ends up on the new set on the server.
  *
- * Runs on its own fresh account: it rewrites the config on the server
- * behind the app's back, which must not leak into the shared one.
+ * Runs on its own fresh account: it deletes a board on the server behind
+ * the app's back, which must not leak into the shared one.
  */
 
-import type { Collection } from '@inbox-rs/rs-module';
+import type { Collection, ColumnSet } from '@inbox-rs/rs-module';
 import {
   ARMADIETTO_ORIGIN,
   getInboxFolder,
@@ -26,7 +26,6 @@ async function serverConfig(user: RsUser, token: string) {
   });
   return r.ok
     ? ((await r.json()) as {
-        columnSets?: Array<{ id: string; name: string }>;
         collectionViews?: Record<string, string>;
       })
     : {};
@@ -71,31 +70,26 @@ test('a collection whose board was deleted elsewhere gets a new board in one ste
   await expect
     .poll(
       async () => {
-        // Both of the setup's config writes must have landed (the set, then
-        // the collection's Board view): deleting the set while the second
-        // is still on its way would let that write put the set back.
+        // The setup's writes must have landed (the set, then the
+        // collection's Board view) before the set is deleted under them.
         const config = await serverConfig(rsUser, rsToken);
+        const sets = await getInboxFolder<ColumnSet>(rsUser, rsToken, 'boards');
         return (
-          !!config.columnSets?.some((s) => s.name === oldSet) &&
+          sets.some((s) => s.name === oldSet) &&
           Object.values(config.collectionViews ?? {}).includes('board')
         );
       },
       { timeout: 20_000 },
     )
     .toBe(true);
-  const config = await serverConfig(rsUser, rsToken);
-  const put = await fetch(configUrl(rsUser), {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${rsToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      ...config,
-      columnSets: config.columnSets?.filter((s) => s.name !== oldSet),
-    }),
-  });
-  expect(put.ok).toBe(true);
+  const old = (await getInboxFolder<ColumnSet>(rsUser, rsToken, 'boards')).find(
+    (s) => s.name === oldSet,
+  );
+  const removed = await fetch(
+    `${ARMADIETTO_ORIGIN}/storage/${rsUser.username}/inbox/boards/${old?.id}`,
+    { method: 'DELETE', headers: { Authorization: `Bearer ${rsToken}` } },
+  );
+  expect(removed.ok).toBe(true);
   await page.goto(`${webOrigin}/#/collections`);
   await page.reload();
   await page.waitForLoadState('networkidle');
@@ -118,7 +112,7 @@ test('a collection whose board was deleted elsewhere gets a new board in one ste
           rsToken,
           'collections',
         );
-        const sets = (await serverConfig(rsUser, rsToken)).columnSets ?? [];
+        const sets = await getInboxFolder<ColumnSet>(rsUser, rsToken, 'boards');
         const id = sets.find((s) => s.name === newSet)?.id;
         return !!id && cols.find((c) => c.name === movies)?.boardSetId === id;
       },
