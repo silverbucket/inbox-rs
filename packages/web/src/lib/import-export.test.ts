@@ -424,7 +424,10 @@ describe('importFromZipBytes', () => {
     expect(mockInbox.setUserSettings).toHaveBeenCalledWith({});
   });
 
-  it('restores boards from a backup made when they lived in the app config', async () => {
+  it.each([
+    ['before boards had their own documents', undefined],
+    ['before this device moved them', {}],
+  ])('restores boards from a backup made %s', async (_when, boards) => {
     const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
     const manifest: ExportManifest = {
       version: 1,
@@ -432,6 +435,7 @@ describe('importFromZipBytes', () => {
       items: {},
       collections: {},
       groups: {},
+      boards,
       appConfig: { columnSets: [board] },
       userSettings: {},
       files: {},

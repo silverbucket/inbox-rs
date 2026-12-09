@@ -222,10 +222,15 @@ export async function importFromZipBytes(
     onProgress?.({ phase: 'clearing', current: removed, total: totalToRemove });
   }
 
-  // Older backups carry their boards in the app config.
-  const boards: ColumnSet[] = manifest.boards
-    ? Object.values(manifest.boards)
+  // Older backups carry their boards in the app config, and one made before
+  // they were moved holds both: the config fills in what the list lacks.
+  const legacy = manifest.appConfig?.columnSetsMoved
+    ? []
     : (manifest.appConfig?.columnSets ?? []);
+  const boards: ColumnSet[] = Object.values({
+    ...Object.fromEntries(legacy.map((s) => [s.id, s])),
+    ...manifest.boards,
+  });
 
   // Restore data: groups -> collections -> items
   const totalToRestore =

@@ -670,7 +670,6 @@ rs.on('connected', async () => {
 
 rs.on('disconnected', () => {
   startup.sessionSettled();
-  syncedThisSession.set(true);
   stopSyncIndicator();
   storageReachable.set(true);
   authorizationRequired.set(false);
@@ -706,6 +705,9 @@ rs.on('disconnected', () => {
   collections.set({});
   groups.set({});
   storedColumnSets.set({});
+  // Last: the account's data is gone, so nothing waiting on a first sync
+  // (moving boards) can act on it.
+  syncedThisSession.set(true);
 });
 
 // Wait for `ready` before getAll() — earlier calls sit in `_pendingGPD`
@@ -1830,19 +1832,22 @@ export async function removeColumnSet(id: string) {
  * `config/app` for older versions of the app.
  */
 let movingColumnSets = false;
-export async function moveColumnSetsOutOfConfig() {
+async function moveColumnSetsOutOfConfig() {
   const config = get(appConfig);
   if (movingColumnSets || config.columnSetsMoved || !config.columnSets?.length)
     return;
   if (get(restoring) || !get(syncedThisSession)) return;
   if (!get(connected) && hasStoredSession()) return;
   movingColumnSets = true;
+  // Signing out clears the config; stop rather than write into the next one.
+  const sameSession = () => get(appConfig).columnSets === config.columnSets;
   try {
     const stored = get(storedColumnSets);
     for (const set of config.columnSets) {
+      if (!sameSession()) return;
       if (!stored[set.id]) await storeColumnSet(set);
     }
-    await updateConfig({ columnSetsMoved: true });
+    if (sameSession()) await updateConfig({ columnSetsMoved: true });
   } catch (e) {
     console.error('[inbox] failed to move boards out of config:', e);
   } finally {
