@@ -1839,19 +1839,21 @@ async function moveColumnSetsOutOfConfig() {
   if (get(restoring) || !get(syncedThisSession)) return;
   if (!get(connected) && hasStoredSession()) return;
   movingColumnSets = true;
-  // Signing out clears the config; stop rather than write into the next one.
-  const sameSession = () => get(appConfig).columnSets === config.columnSets;
+  // The config changed under the move (synced, or cleared by signing out):
+  // stop, then start over from the config as it now is.
+  const stale = () => get(appConfig).columnSets !== config.columnSets;
   try {
     const stored = get(storedColumnSets);
     for (const set of config.columnSets) {
-      if (!sameSession()) return;
+      if (stale()) return;
       if (!stored[set.id]) await storeColumnSet(set);
     }
-    if (sameSession()) await updateConfig({ columnSetsMoved: true });
+    if (!stale()) await updateConfig({ columnSetsMoved: true });
   } catch (e) {
     console.error('[inbox] failed to move boards out of config:', e);
   } finally {
     movingColumnSets = false;
+    if (stale()) void moveColumnSetsOutOfConfig();
   }
 }
 // Each of these can make the move possible; re-check whenever one changes.
