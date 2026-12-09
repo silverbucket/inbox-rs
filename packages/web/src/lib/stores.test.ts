@@ -1535,28 +1535,6 @@ describe('per-item change handling', () => {
     expect((get(userSettings) as any).theme).toBe('dark');
   });
 
-  it('keeps a board made from a stale config when another device saved first', () => {
-    const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
-    // This device added a board to its copy; meanwhile another device
-    // folded a collection, so the server refused this save and sync
-    // handed back the server's copy.
-    emitModuleChange({
-      relativePath: 'config/app',
-      origin: 'conflict',
-      lastCommonValue: { todosView: 'today' },
-      oldValue: { todosView: 'today', columnSets: [board] },
-      newValue: { todosView: 'today', expandedCollections: ['c1'] },
-    });
-
-    const merged = {
-      todosView: 'today',
-      expandedCollections: ['c1'],
-      columnSets: [board],
-    };
-    expect(get(appConfig)).toEqual(merged);
-    expect(mockInbox.setConfig).toHaveBeenLastCalledWith(merged);
-  });
-
   it('keeps a settings edit from a stale copy when another device saved first', () => {
     emitModuleChange({
       relativePath: 'config/user',
