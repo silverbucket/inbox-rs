@@ -26,6 +26,7 @@ const { mockRs, mockInbox } = vi.hoisted(() => {
     removeGroup: vi.fn().mockResolvedValue(undefined),
     setConfig: vi.fn().mockResolvedValue(undefined),
     getUserSettings: vi.fn().mockResolvedValue(undefined),
+    setUserSettings: vi.fn().mockResolvedValue(undefined),
   };
   const mockRs = {
     access: { claim: vi.fn() },
@@ -178,6 +179,7 @@ function emitModuleChange(event: {
   origin?: string;
   newValue?: any;
   oldValue?: any;
+  lastCommonValue?: any;
 }) {
   if (onChangeHandler) onChangeHandler({ origin: 'remote', ...event });
 }
@@ -1531,6 +1533,44 @@ describe('per-item change handling', () => {
     });
 
     expect((get(userSettings) as any).theme).toBe('dark');
+  });
+
+  it('keeps a board made from a stale config when another device saved first', () => {
+    const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
+    // This device added a board to its copy; meanwhile another device
+    // folded a collection, so the server refused this save and sync
+    // handed back the server's copy.
+    emitModuleChange({
+      relativePath: 'config/app',
+      origin: 'conflict',
+      lastCommonValue: { todosView: 'today' },
+      oldValue: { todosView: 'today', columnSets: [board] },
+      newValue: { todosView: 'today', expandedCollections: ['c1'] },
+    });
+
+    const merged = {
+      todosView: 'today',
+      expandedCollections: ['c1'],
+      columnSets: [board],
+    };
+    expect(get(appConfig)).toEqual(merged);
+    expect(mockInbox.setConfig).toHaveBeenLastCalledWith(merged);
+  });
+
+  it('keeps a settings edit from a stale copy when another device saved first', () => {
+    emitModuleChange({
+      relativePath: 'config/user',
+      origin: 'conflict',
+      lastCommonValue: { theme: 'light' },
+      oldValue: { theme: 'dark' },
+      newValue: { theme: 'light', abbreviation: 'NJ' },
+    });
+
+    expect(get(userSettings)).toEqual({ theme: 'dark', abbreviation: 'NJ' });
+    expect(mockInbox.setUserSettings).toHaveBeenLastCalledWith({
+      theme: 'dark',
+      abbreviation: 'NJ',
+    });
   });
 
   it('ignores window-origin events (local writes already update stores)', () => {

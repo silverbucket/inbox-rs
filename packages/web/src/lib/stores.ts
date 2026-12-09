@@ -21,6 +21,7 @@ import {
 import { replayCardDrafts } from './card-draft-recovery';
 import { cleanForStorage } from './clean-for-storage';
 import { pinItemsFirst } from './collection-todos';
+import { mergeConflictEvent } from './merge-conflict';
 import { todayStart } from './now';
 import { consumeFreshAuthorization } from './oauth-state';
 import { applyPlan, clearPlan, moveItemToDay, type Plan } from './plan';
@@ -807,6 +808,8 @@ if (inboxRef) {
     origin?: string;
     relativePath?: string;
     newValue?: unknown;
+    oldValue?: unknown;
+    lastCommonValue?: unknown;
   };
   // Item change events are buffered and flushed as ONE store update per
   // window. RS fires a separate `change` event for every item a sync cycle
@@ -937,6 +940,20 @@ if (inboxRef) {
         );
       }
     } else if (path === 'config/app') {
+      // The server refused a save made from an older copy; keep what this
+      // device changed on top of what the server has, and save that.
+      const conflict = event.origin === 'conflict' && mergeConflictEvent(event);
+      if (conflict) {
+        appConfig.set(conflict.merged as AppConfig);
+        if (conflict.changed) {
+          inboxRef
+            .setConfig(cleanForStorage(conflict.merged as AppConfig))
+            .catch((e) =>
+              console.error('[inbox] failed to save merged config:', e),
+            );
+        }
+        return;
+      }
       // Startup cache replay must never overwrite a loaded or edited config.
       if (event.origin === 'local' && get(appConfig) !== initialAppConfig)
         return;
@@ -944,6 +961,19 @@ if (inboxRef) {
         appConfig.set(value as AppConfig);
       }
     } else if (path === 'config/user') {
+      const conflict = event.origin === 'conflict' && mergeConflictEvent(event);
+      if (conflict) {
+        const merged = conflict.merged as UserSettings;
+        adoptStoredUserSettings(merged);
+        if (conflict.changed) {
+          inboxRef
+            .setUserSettings(cleanForStorage(merged))
+            .catch((e) =>
+              console.error('[inbox] failed to save merged settings:', e),
+            );
+        }
+        return;
+      }
       if (value && typeof value === 'object') {
         adoptStoredUserSettings(value as UserSettings);
       }
