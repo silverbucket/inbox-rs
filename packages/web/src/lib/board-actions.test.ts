@@ -331,6 +331,40 @@ describe('board actions', () => {
     expect(Object.keys(get(stores.storedColumnSets))).toEqual(['read']);
   });
 
+  it('shows boards not yet moved out of the config, a stored copy first', () => {
+    const legacy = { ...reading, name: 'Old reading' };
+    const old: ColumnSet = {
+      id: 'old',
+      name: 'Old',
+      columns: [],
+      createdAt: '',
+    };
+    stores.appConfig.set({ columnSets: [legacy, old] });
+    expect(get(columnSets).map((s) => s.name)).toEqual([
+      'Old',
+      'Pipeline',
+      'Reading list',
+    ]);
+    stores.appConfig.set({ columnSets: [legacy, old], columnSetsMoved: true });
+    expect(get(columnSets).map((s) => s.name)).toEqual([
+      'Pipeline',
+      'Reading list',
+    ]);
+  });
+
+  it('deleting a board not yet moved drops its old copy too', async () => {
+    const old: ColumnSet = {
+      id: 'old',
+      name: 'Old',
+      columns: [],
+      createdAt: '',
+    };
+    stores.appConfig.set({ columnSets: [old, pipeline] });
+    await deleteSet('old');
+    expect(get(stores.appConfig).columnSets).toEqual([pipeline]);
+    expect(get(columnSets).map((s) => s.id)).not.toContain('old');
+  });
+
   it('marks a list off the plan with an optional plan column', async () => {
     await setOffPlan('a', true, 'idea');
     expect(get(stores.collections).a).toMatchObject({

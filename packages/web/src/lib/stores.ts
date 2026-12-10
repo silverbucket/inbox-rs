@@ -13,7 +13,7 @@ import {
 } from '@inbox-rs/rs-module';
 import type { Readable, Writable } from 'svelte/store';
 import { derived, get, writable } from 'svelte/store';
-import { columnOf } from './boards';
+import { boardsById, columnOf } from './boards';
 import {
   applyCalendarAccountChange,
   applyStoredCalendarAccounts,
@@ -1812,6 +1812,7 @@ export async function storeColumnSet(set: ColumnSet) {
   const clean = cleanForStorage(set);
   await requireInbox().storeColumnSet(clean);
   storedColumnSets.update((current) => ({ ...current, [clean.id]: clean }));
+  return clean;
 }
 
 export async function removeColumnSet(id: string) {
@@ -1831,34 +1832,58 @@ export async function removeColumnSet(id: string) {
  * would bring back a board deleted elsewhere. The old list stays in
  * `config/app` for older versions of the app.
  */
-let movingColumnSets = false;
-async function moveColumnSetsOutOfConfig() {
+let movePass: Promise<void> | null = null;
+let moveHeld = 0;
+// The copies this session's move wrote, as written.
+const movedCopies = new Map<string, ColumnSet>();
+function moveColumnSetsOutOfConfig() {
   const config = get(appConfig);
-  if (movingColumnSets || config.columnSetsMoved || !config.columnSets?.length)
-    return;
+  const sets = config.columnSets;
+  if (movePass || moveHeld || config.columnSetsMoved || !sets?.length) return;
   if (get(restoring) || !get(syncedThisSession)) return;
   if (!get(connected) && hasStoredSession()) return;
-  movingColumnSets = true;
   // The config changed under the move (synced, or cleared by signing out):
   // stop, then start over from the config as it now is.
-  const stale = () => get(appConfig).columnSets !== config.columnSets;
-  try {
-    const stored = get(storedColumnSets);
-    for (const set of config.columnSets) {
-      if (stale()) return;
-      if (!stored[set.id]) await storeColumnSet(set);
+  const stale = () => get(appConfig).columnSets !== sets;
+  const stopped = () => stale() || moveHeld > 0;
+  movePass = (async () => {
+    try {
+      for (const set of sets) {
+        if (stopped()) return;
+        // Keep a board saved any other way. A copy an interrupted pass made
+        // is replaced, since the config now holds a newer version of it.
+        const current = get(storedColumnSets)[set.id];
+        if (current && current !== movedCopies.get(set.id)) continue;
+        movedCopies.set(set.id, await storeColumnSet(set));
+      }
+      if (!stopped()) await updateConfig({ columnSetsMoved: true });
+    } catch (e) {
+      console.error('[inbox] failed to move boards out of config:', e);
     }
-    if (!stale()) await updateConfig({ columnSetsMoved: true });
-  } catch (e) {
-    console.error('[inbox] failed to move boards out of config:', e);
+  })().finally(() => {
+    movePass = null;
+    if (stale()) moveColumnSetsOutOfConfig();
+  });
+}
+
+/**
+ * Run `fn` with the move paused: any pass in progress finishes first, and
+ * none starts until `fn` is done. An import replaces boards and config, so
+ * a move must not write either under it.
+ */
+export async function holdColumnSetMove<T>(fn: () => Promise<T>): Promise<T> {
+  moveHeld++;
+  try {
+    await movePass;
+    return await fn();
   } finally {
-    movingColumnSets = false;
-    if (stale()) void moveColumnSetsOutOfConfig();
+    moveHeld--;
+    moveColumnSetsOutOfConfig();
   }
 }
 // Each of these can make the move possible; re-check whenever one changes.
 for (const store of [appConfig, restoring, syncedThisSession, connected]) {
-  store.subscribe(() => void moveColumnSetsOutOfConfig());
+  store.subscribe(() => moveColumnSetsOutOfConfig());
 }
 
 export async function setItemArchived(id: string, archived: boolean) {
@@ -2949,7 +2974,7 @@ export const visibleTodos = derived(
         : undefined;
       if (!col?.offPlan) return 'on';
       const set = col.planColumnId
-        ? $columnSets[col.boardSetId ?? '']
+        ? boardsById($columnSets, $config)[col.boardSetId ?? '']
         : undefined;
       return set && columnOf(todo, set) === col.planColumnId
         ? 'someday'

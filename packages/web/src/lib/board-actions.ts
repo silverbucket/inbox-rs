@@ -8,6 +8,7 @@ import type {
 import { derived, get } from 'svelte/store';
 import {
   BOARD_UNSORTED,
+  boardsById,
   columnOf,
   copySet,
   mapPlanColumn,
@@ -44,13 +45,15 @@ import { withTags } from './tags';
  * written by another device or an import aren't normalized on the way in,
  * and a board drops cards whose column is missing.
  */
-export const columnSets = derived(storedColumnSets, ($sets) =>
-  Object.values($sets)
-    .sort(
-      (a, b) =>
-        a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-    )
-    .map((s) => ({ ...s, columns: normalizeColumns(s.columns) })),
+export const columnSets = derived(
+  [storedColumnSets, appConfig],
+  ([$sets, $config]) =>
+    Object.values(boardsById($sets, $config))
+      .sort(
+        (a, b) =>
+          a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+      )
+      .map((s) => ({ ...s, columns: normalizeColumns(s.columns) })),
 );
 
 export function findSet(id: string | undefined): ColumnSet | undefined {
@@ -91,6 +94,12 @@ export async function deleteSet(setId: string) {
     (c) => c.boardSetId === setId,
   );
   await removeColumnSet(setId);
+  // Not moved yet: its old copy would show, and be moved back.
+  const config = get(appConfig);
+  if (!config.columnSetsMoved && config.columnSets?.some((s) => s.id === setId))
+    await updateConfig({
+      columnSets: config.columnSets.filter((s) => s.id !== setId),
+    });
   await setCollectionsBoard(
     users.map((c) => c.id),
     undefined,

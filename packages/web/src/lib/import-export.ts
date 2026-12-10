@@ -15,6 +15,7 @@ import {
   appConfig,
   collections,
   groups,
+  holdColumnSetMove,
   items,
   loadArticleText,
   runForItem,
@@ -60,13 +61,15 @@ export async function exportToZipBytes(
 
   onProgress?.({ phase: 'metadata', current: 0, total: 1 });
 
-  const [allItems, allCollections, allGroups, boards, config, settings] =
+  // The config first: once it says the boards were moved, their copies are
+  // stored, so the boards read after it has them.
+  const config = (await inbox.getConfig()) as AppConfig;
+  const [allItems, allCollections, allGroups, boards, settings] =
     await Promise.all([
       inbox.getAll() as Promise<Record<string, InboxItem>>,
       inbox.getAllCollections() as Promise<Record<string, Collection>>,
       inbox.getAllGroups() as Promise<Record<string, CollectionGroup>>,
       inbox.getAllColumnSets() as Promise<Record<string, ColumnSet>>,
-      inbox.getConfig() as Promise<AppConfig>,
       inbox.getUserSettings() as Promise<UserSettings>,
     ]);
 
@@ -160,7 +163,15 @@ export async function exportAllData(
   return new Blob([zipped as BlobPart], { type: 'application/zip' });
 }
 
-export async function importFromZipBytes(
+/** Replace everything with a backup. Boards aren't moved while it runs. */
+export function importFromZipBytes(
+  data: Uint8Array,
+  onProgress?: (progress: ImportProgress) => void,
+): Promise<void> {
+  return holdColumnSetMove(() => importBackup(data, onProgress));
+}
+
+async function importBackup(
   data: Uint8Array,
   onProgress?: (progress: ImportProgress) => void,
 ): Promise<void> {
