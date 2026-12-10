@@ -23,6 +23,7 @@ import {
   collections,
   deleteItem,
   flushItemChanges,
+  holdColumnSetMove,
   items,
   moveItemToCollection,
   removeColumnSet,
@@ -93,13 +94,19 @@ export async function deleteSet(setId: string) {
   const users = Object.values(get(collections)).filter(
     (c) => c.boardSetId === setId,
   );
-  await removeColumnSet(setId);
-  // Not moved yet: its old copy would show, and be moved back.
-  const config = get(appConfig);
-  if (!config.columnSetsMoved && config.columnSets?.some((s) => s.id === setId))
-    await updateConfig({
-      columnSets: config.columnSets.filter((s) => s.id !== setId),
-    });
+  // Paused so a move running now can't copy it back after it's gone.
+  await holdColumnSetMove(async () => {
+    // Not moved yet: its old copy would show, and be moved back.
+    const config = get(appConfig);
+    if (
+      !config.columnSetsMoved &&
+      config.columnSets?.some((s) => s.id === setId)
+    )
+      await updateConfig({
+        columnSets: config.columnSets.filter((s) => s.id !== setId),
+      });
+    await removeColumnSet(setId);
+  });
   await setCollectionsBoard(
     users.map((c) => c.id),
     undefined,

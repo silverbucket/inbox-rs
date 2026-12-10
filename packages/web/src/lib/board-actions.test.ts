@@ -22,6 +22,7 @@ vi.mock('./stores', async () => {
       storedColumnSets.set(next);
     }),
     flushItemChanges: vi.fn(),
+    holdColumnSetMove: vi.fn((fn: () => Promise<unknown>) => fn()),
     updateConfig: vi.fn(async (patch: Record<string, unknown>) => {
       appConfig.set({ ...get(appConfig), ...patch });
     }),

@@ -17,6 +17,7 @@ const { mockRs, mockInbox } = vi.hoisted(() => {
     getAllGroups: vi.fn().mockResolvedValue({}),
     getAllColumnSets: vi.fn().mockResolvedValue({}),
     storeColumnSet: vi.fn().mockResolvedValue(undefined),
+    removeColumnSet: vi.fn().mockResolvedValue(undefined),
     onChange: vi.fn(),
     store: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),

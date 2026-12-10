@@ -1838,16 +1838,28 @@ let moveHeld = 0;
 const movedCopies = new Map<string, ColumnSet>();
 function moveColumnSetsOutOfConfig() {
   const config = get(appConfig);
-  const sets = config.columnSets;
-  if (movePass || moveHeld || config.columnSetsMoved || !sets?.length) return;
+  const list = config.columnSets;
+  const sets = list ?? [];
+  // With nothing to copy, run only to clear up copies an interrupted pass made.
+  if (movePass || moveHeld || config.columnSetsMoved) return;
+  if (!sets.length && !movedCopies.size) return;
   if (get(restoring) || !get(syncedThisSession)) return;
   if (!get(connected) && hasStoredSession()) return;
   // The config changed under the move (synced, or cleared by signing out):
   // stop, then start over from the config as it now is.
-  const stale = () => get(appConfig).columnSets !== sets;
+  const stale = () => get(appConfig).columnSets !== list;
   const stopped = () => stale() || moveHeld > 0;
   movePass = (async () => {
     try {
+      // A board an interrupted pass copied that has since left the list was
+      // deleted on an older version: delete the copy too, unless changed.
+      const ids = new Set(sets.map((s) => s.id));
+      for (const [id, copy] of movedCopies) {
+        if (stopped()) return;
+        if (ids.has(id)) continue;
+        if (get(storedColumnSets)[id] === copy) await removeColumnSet(id);
+        movedCopies.delete(id);
+      }
       for (const set of sets) {
         if (stopped()) return;
         // Keep a board saved any other way. A copy an interrupted pass made
@@ -1856,7 +1868,8 @@ function moveColumnSetsOutOfConfig() {
         if (current && current !== movedCopies.get(set.id)) continue;
         movedCopies.set(set.id, await storeColumnSet(set));
       }
-      if (!stopped()) await updateConfig({ columnSetsMoved: true });
+      if (!stopped() && sets.length)
+        await updateConfig({ columnSetsMoved: true });
     } catch (e) {
       console.error('[inbox] failed to move boards out of config:', e);
     }
@@ -2966,6 +2979,7 @@ export const visibleTodos = derived(
         !!col.archived || !!(col.groupId && $groups[col.groupId]?.archived)
       );
     };
+    const boards = boardsById($columnSets, $config);
     // Lists keep their todos off the plan, except the one board column the
     // list brings back; those read as Someday when they have no plan.
     const listColumn = (todo: InboxItem): 'off' | 'someday' | 'on' => {
@@ -2973,9 +2987,7 @@ export const visibleTodos = derived(
         ? $collections[todo.collectionId]
         : undefined;
       if (!col?.offPlan) return 'on';
-      const set = col.planColumnId
-        ? boardsById($columnSets, $config)[col.boardSetId ?? '']
-        : undefined;
+      const set = col.planColumnId ? boards[col.boardSetId ?? ''] : undefined;
       return set && columnOf(todo, set) === col.planColumnId
         ? 'someday'
         : 'off';
