@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { Collection, InboxItem } from '@inbox-rs/rs-module';
   import { calendarAccounts } from '../lib/calendar-accounts';
-  import { cardCalendar } from '../lib/calendar-card';
-  import { calendarSyncStatus, cardSyncErrors } from '../lib/calendar-sync';
+  import {
+    calendarSyncStatus,
+    cardCalendar,
+    cardSyncErrors,
+  } from '../lib/calendar-card';
   import { collections } from '../lib/collections-store';
 
   /**

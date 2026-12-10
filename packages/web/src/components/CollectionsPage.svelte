@@ -118,9 +118,12 @@
   let creatingCollection = $state(false);
   let archiveExpanded = $state(false);
 
-  let isTouchDevice = $state(false);
+  let isTouchDevice = $state(
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false),
+  );
   $effect(() => {
-    const mql = window.matchMedia('(pointer: coarse)');
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    if (!mql) return;
     isTouchDevice = mql.matches;
     const handler = (e: MediaQueryListEvent) => { isTouchDevice = e.matches; };
     mql.addEventListener('change', handler);
@@ -474,7 +477,7 @@
           class="collection-list"
           use:dragHandleZone={{
             items: dndByGroup[section.group.id],
-            flipDurationMs: 200,
+            flipDurationMs: isTouchDevice ? 0 : 200,
             dropTargetStyle: {},
             // Not a control in its own right — the header grips carry the
             // keyboard flow. Left at the library's default of 0 this becomes

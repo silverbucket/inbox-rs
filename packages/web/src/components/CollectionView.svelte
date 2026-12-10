@@ -1,7 +1,7 @@
 <script lang="ts">
   import LinkCalendarSheet from './LazyLinkCalendarSheet.svelte';
   import EventAgenda from './EventAgenda.svelte';
-  import { calendarSyncStatus } from '../lib/calendar-sync';
+  import { calendarSyncStatus } from '../lib/calendar-card';
   import type { InboxItem, InboxItemType, Collection } from '@inbox-rs/rs-module';
   import {
     collectionItems,
@@ -29,6 +29,7 @@
   import { createReorderFade } from '../lib/reorder-fade';
   import { flip } from 'svelte/animate';
   import { type DndEvent, dragHandleZone } from 'svelte-dnd-action';
+  import { inview } from '../lib/actions';
   import ReorderGrip from './ReorderGrip.svelte';
   import {
     isFiltering,
@@ -139,6 +140,18 @@
       .sort((a, b) => (a.startsAt ?? '').localeCompare(b.startsAt ?? '')),
   );
   const referenceItems = $derived(allReferenceItems.filter((i) => !isEvent(i)));
+  // Incremental rendering for large reference collections: mount in pages of
+  // PAGE as the user scrolls so expanding a big collection stays snappy.
+  const PAGE = 60;
+  let visibleRefs = $state(PAGE);
+  const refsResetKey = $derived(
+    `${collection.id}|${expanded ? '1' : '0'}|${filter.untagged ? '1' : '0'}|${filter.tags.join(',')}`,
+  );
+  $effect(() => {
+    void refsResetKey;
+    visibleRefs = PAGE;
+  });
+  const visibleReferenceItems = $derived(referenceItems.slice(0, visibleRefs));
   let pastExpanded = $state(false);
 
   /** What the header counts: the whole collection, filtered or not. */
@@ -671,7 +684,7 @@
             class="todo-list" role="list"
             use:dragHandleZone={{
               items: dndOpen,
-              flipDurationMs: 200,
+              flipDurationMs: isTouchDevice ? 0 : 200,
               // A wide row's centre can leave the zone while its left-hand
               // grip is still over a valid slot. Detect drops at the pointer.
               useCursorForDetection: true,
@@ -686,7 +699,7 @@
             onfinalize={handleDndFinalize}
           >
             {#each dndOpen as todo (todo.id)}
-              <li animate:flip={{ duration: 200 }} in:reorderFade.fade={{ duration: 180 }} out:reorderFade.fade={{ duration: 120 }}>
+              <li animate:flip={{ duration: isTouchDevice ? 0 : 200 }} in:reorderFade.fade={{ duration: 180 }} out:reorderFade.fade={{ duration: 120 }}>
                 <TodoRow as="div" {todo} {collection} viewing={collection} {group} reorderable {onselect} activeTags={filter.tags} ontagpick={pickTag} />
               </li>
             {/each}
@@ -709,7 +722,7 @@
           {#if completedExpanded}
             <ul class="todo-list completed-list" role="list" transition:slide={{ duration: isTouchDevice ? 0 : 200 }}>
               {#each completedTodos as todo (todo.id)}
-                <div in:fade={{ duration: 150 }}>
+                <div in:fade={{ duration: isTouchDevice ? 0 : 150 }}>
                   <TodoRow {todo} {collection} viewing={collection} {group} {onselect} activeTags={filter.tags} ontagpick={pickTag} />
                 </div>
               {/each}
@@ -746,7 +759,7 @@
 
         {#if referenceItems.length > 0}
           <div class="grid">
-            {#each referenceItems as item (item.id)}
+            {#each visibleReferenceItems as item (item.id)}
               <div class="grid-card-wrapper">
                 <InboxCard {item} {onselect} viewing={collection} activeTags={filter.tags} ontagpick={pickTag} />
                 <div class="card-actions">
@@ -759,6 +772,17 @@
               </div>
             {/each}
           </div>
+          {#if visibleRefs < referenceItems.length}
+            {#key visibleRefs}
+              <div
+                class="load-sentinel"
+                aria-hidden="true"
+                use:inview={() => {
+                  visibleRefs = Math.min(visibleRefs + PAGE, referenceItems.length);
+                }}
+              ></div>
+            {/key}
+          {/if}
         {:else}
           <p class="section-empty">{filtering ? 'No references match.' : 'No references yet.'}</p>
         {/if}
@@ -1369,6 +1393,10 @@
     break-inside: avoid;
     margin-bottom: 1rem;
     position: relative;
+  }
+
+  .load-sentinel {
+    height: 1px;
   }
 
   .card-actions {

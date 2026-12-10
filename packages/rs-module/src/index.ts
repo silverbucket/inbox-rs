@@ -159,6 +159,7 @@ export interface InboxModuleExports {
   removeFile(path: string): Promise<void>;
   getFile(
     path: string,
+    cachedOnly?: boolean,
   ): Promise<{ data: ArrayBuffer; mimeType: string } | undefined>;
   /** Store a file on its own, for one an item points at by a second path. */
   storeFile(path: string, mimeType: string, data: ArrayBuffer): Promise<void>;
@@ -419,8 +420,11 @@ const InboxModule = {
 
         async getFile(
           path: string,
+          cachedOnly = false,
         ): Promise<{ data: ArrayBuffer; mimeType: string } | undefined> {
-          const file = (await privateClient.getFile(path)) as
+          const file = (await (cachedOnly
+            ? privateClient.getFile(path, false)
+            : privateClient.getFile(path))) as
             | {
                 data: ArrayBuffer | string;
                 mimeType?: string;
@@ -602,7 +606,7 @@ const InboxModule = {
           return migrator.migrateAll('items', {
             getAll: () =>
               privateClient
-                .getAll('items/')
+                .getAll('items/', false)
                 .then((r) => (r ?? {}) as Record<string, unknown>),
             save: async (key: string, doc: Record<string, unknown>) => {
               await privateClient.storeObject(

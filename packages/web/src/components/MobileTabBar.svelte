@@ -113,7 +113,7 @@
       padding: 0.3rem 0.4rem calc(0.3rem + env(safe-area-inset-bottom, 0px));
       border-top: 1px solid var(--border);
       background: var(--surface);
-      box-shadow: 0 -6px 20px var(--shadow);
+      box-shadow: none;
     }
   }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { InboxItem } from '@inbox-rs/rs-module';
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { inview } from '../lib/actions';
   import { articleSearchText, loadArticleSearchText } from '../lib/article-copy';
   import { isClosed, isTodoLike, parseQuery, searchItemsWithTerms } from '../lib/search';
@@ -35,8 +35,40 @@
   // Seeded from the route once; the effect below keeps it in step afterwards.
   // svelte-ignore state_referenced_locally
   let text = $state(query);
+  // Debounced query that drives the search pass and result DOM so rapid typing
+  // on large mobile stores never stalls the input.
+  // svelte-ignore state_referenced_locally
+  let committedText = $state(query);
   let inputEl = $state<HTMLInputElement | null>(null);
   let formEl = $state<HTMLFormElement | null>(null);
+
+  const SEARCH_DEBOUNCE_MS = 90;
+  const SEARCH_DEBOUNCE_THRESHOLD = 60;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelDebounce() {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+  }
+
+  onDestroy(cancelDebounce);
+
+  // Incremental rendering, as in InboxGrid: a broad term can match most of
+  // the store, and mounting every card at once is what the paging avoids.
+  // Each new query starts a fresh window from the top.
+  const PAGE = 60;
+  const firstPage = () => ({ todos: PAGE, cards: PAGE, closedTodos: PAGE, closedCards: PAGE });
+  let visible = $state(firstPage());
+
+  function commitSearch(next: string) {
+    cancelDebounce();
+    committedText = next;
+    visible = firstPage();
+    // Results replace the hint, so the page may only now be tall enough.
+    if (fieldFocused) void tick().then(pinFieldToTop);
+  }
 
   // The route is the source of truth; when it changes underneath us (a
   // pasted link, browser history), adopt its text. Edits flow the other way
@@ -45,7 +77,10 @@
   $effect(() => {
     const fromRoute = query;
     untrack(() => {
-      if (fromRoute !== text) text = fromRoute;
+      if (fromRoute !== text) {
+        text = fromRoute;
+        commitSearch(fromRoute);
+      }
     });
   });
 
@@ -60,19 +95,20 @@
     }
   });
 
-  // Incremental rendering, as in InboxGrid: a broad term can match most of
-  // the store, and mounting every card at once is what the paging avoids.
-  // Each new query starts a fresh window from the top.
-  const PAGE = 60;
-  const firstPage = () => ({ todos: PAGE, cards: PAGE, closedTodos: PAGE, closedCards: PAGE });
-  let visible = $state(firstPage());
+  const itemList = $derived(Object.values($items));
 
   function setText(next: string) {
     text = next;
-    visible = firstPage();
     onquerychange(next);
-    // Results replace the hint, so the page may only now be tall enough.
-    if (fieldFocused) void tick().then(pinFieldToTop);
+    if (!next.trim() || itemList.length <= SEARCH_DEBOUNCE_THRESHOLD) {
+      commitSearch(next);
+      return;
+    }
+    cancelDebounce();
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      commitSearch(next);
+    }, SEARCH_DEBOUNCE_MS);
   }
 
   function clear() {
@@ -103,9 +139,10 @@
     pinFieldToTop();
   }
 
-  /** The keyboard's Search key: put the keyboard away to show the results. */
+  /** The keyboard's Search key: run any pending query and dismiss the keyboard. */
   function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (committedText !== text) commitSearch(text);
     if (onPhone()) inputEl?.blur();
   }
 
@@ -120,12 +157,12 @@
     onclose();
   }
 
-  const terms = $derived(parseQuery(text));
+  const terms = $derived(parseQuery(committedText));
   const hasTerms = $derived(terms.length > 0);
   // Saved articles are files of their own, read once search is open and
   // again when a copy is added or replaced.
   const articleCopies = $derived(
-    Object.values($items)
+    itemList
       .map((item) =>
         item.type === 'bookmark' && item.articlePath
           ? `${item.id}|${item.articleSavedAt ?? ''}`
@@ -141,7 +178,7 @@
 
   const results = $derived(
     searchItemsWithTerms(
-      Object.values($items),
+      itemList,
       terms,
       $collections,
       $articleSearchText,
@@ -292,7 +329,7 @@
     </p>
   {:else if results.length === 0}
     <div class="empty-state" role="status">
-      <p class="empty-title">Nothing matches “{text.trim()}”</p>
+      <p class="empty-title">Nothing matches “{committedText.trim()}”</p>
       <p class="empty-sub">Try fewer words, or check the spelling.</p>
     </div>
   {:else}
@@ -300,7 +337,7 @@
     <div class="results" ontouchmove={handleResultsTouchMove}>
     <div class="status-bar" role="status">
       <span class="status-count">{results.length}</span>
-      {results.length === 1 ? 'result' : 'results'} for “{text.trim()}”
+      {results.length === 1 ? 'result' : 'results'} for “{committedText.trim()}”
     </div>
 
     {#if todos.length > 0}
@@ -377,7 +414,7 @@
     /* Tall enough that the header can always scroll off above the field,
        however few results there are. */
     .search-page.field-focused {
-      min-height: 100vh;
+      min-height: 100dvh;
     }
 
     .results {

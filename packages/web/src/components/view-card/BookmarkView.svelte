@@ -429,6 +429,7 @@
       alt=""
       width="16"
       height="16"
+      decoding="async"
       onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
     />
   {/if}
@@ -479,7 +480,7 @@
     <div class="offer-choices">
       <figure>
         {#if imageSrc}
-          <img src={imageSrc} alt="Saved preview" />
+          <img src={imageSrc} alt="Saved preview" decoding="async" />
         {/if}
         <figcaption>Saved</figcaption>
       </figure>
@@ -488,6 +489,7 @@
         <img
           src={imageOffer}
           alt="Preview from the page"
+          decoding="async"
           onerror={() => {
             imageOffer = '';
             previewStatus = 'current';
@@ -519,6 +521,8 @@
       class="view-image"
       src={imageSrc}
       alt=""
+      loading="lazy"
+      decoding="async"
       onerror={() => (failedSrc = imageSrc ?? '')}
     />
   </div>

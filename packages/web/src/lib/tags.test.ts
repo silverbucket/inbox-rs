@@ -133,6 +133,33 @@ describe('tag filter', () => {
     ]);
   });
 
+  it('handles multiple active tags, untagged filters, and duplicate item tags', () => {
+    const multi = { tags: ['garden', 'weekend'], untagged: false };
+    expect(tagChoices(items, multi)).toEqual([
+      { tag: 'garden', on: true, count: 1 },
+      { tag: 'weekend', on: true, count: 1 },
+      { tag: 'kitchen', on: false, count: 0 },
+    ]);
+
+    const untagged = { tags: [], untagged: true };
+    expect(tagChoices(items, untagged)).toEqual([
+      { tag: 'garden', on: false, count: 2 },
+      { tag: 'weekend', on: false, count: 2 },
+      { tag: 'kitchen', on: false, count: 1 },
+    ]);
+
+    const withDupes = [
+      item('x', ['garden', 'garden', 'weekend']),
+      item('y', ['garden']),
+    ];
+    expect(
+      tagChoices(withDupes, { tags: ['garden'], untagged: false }),
+    ).toEqual([
+      { tag: 'garden', on: true, count: 2 },
+      { tag: 'weekend', on: false, count: 1 },
+    ]);
+  });
+
   it('forgets tags the list no longer has', () => {
     const filter = { tags: ['garden', 'gone'], untagged: false };
     expect(pruneFilter(filter, items)).toEqual({

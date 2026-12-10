@@ -170,8 +170,8 @@
   const age = $derived(relativeAge(item.createdAt, $now) || formatDate(item.createdAt));
 
   const scheduledLabel = $derived(item.startsAt ? formatScheduled(item) : '');
-  const scheduleOverdue = $derived(isOverdue(item, $now));
-  const schedulePast = $derived(isPast(item, $now));
+  const scheduleOverdue = $derived(item.startsAt ? isOverdue(item, $now) : false);
+  const schedulePast = $derived(item.startsAt ? isPast(item, $now) : false);
 
   async function togglePinned(e: MouseEvent) {
     e.stopPropagation();
@@ -263,7 +263,9 @@
         {/if}
       </span>
       <span class="kind-label">{kindLabel}</span>
-      <CalendarChip {item} context={viewing} />
+      {#if item.eventUrl || (item.collectionId && item.calendarSync !== false)}
+        <CalendarChip {item} context={viewing} />
+      {/if}
       <time class="date" datetime={item.createdAt} title={formatDate(item.createdAt)}>{age}</time>
     </div>
 
@@ -364,6 +366,16 @@
     transition: border-color 0.15s, box-shadow 0.15s;
     position: relative;
     cursor: pointer;
+    contain: layout style;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 180px;
+  }
+
+  @media (pointer: coarse) {
+    .card {
+      box-shadow: none;
+      transition: border-color 0.15s;
+    }
   }
 
   .card:hover {

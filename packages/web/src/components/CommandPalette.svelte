@@ -137,4 +137,11 @@
   .hint { color: var(--text-muted); font-size: 0.75rem; white-space: nowrap; }
   .empty { padding: 1.5rem 0.75rem; color: var(--text-muted); text-align: center; }
   @media (max-width: 600px) { .backdrop { padding-top: 4rem; } }
+  @media (pointer: coarse), (max-width: 768px), (prefers-reduced-motion: reduce) {
+    .backdrop {
+      background: color-mix(in srgb, var(--overlay) 70%, rgba(0, 0, 0, 0.85));
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
 </style>

@@ -564,6 +564,14 @@
     }
   }
 
+  @media (pointer: coarse), (max-width: 768px), (prefers-reduced-motion: reduce) {
+    .reader-bar {
+      background: var(--surface);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .reader-bar,
     .awake-track,

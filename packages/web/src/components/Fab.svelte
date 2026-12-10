@@ -24,6 +24,8 @@
    * listener is only attached when the viewport matches the mobile
    * breakpoint; on desktop there's no floating button to offset.
    */
+  import { untrack } from 'svelte';
+
   let { onclick, label, title = undefined }: {
     onclick: () => void;
     /** Accessible name — announced by screen readers. Also shown as the
@@ -50,21 +52,39 @@
       const footer = document.querySelector('.app-footer');
       if (!footer) return;
 
-      const update = () => {
+      let rafId: number | null = null;
+
+      const syncFooterOffset = () => {
         const rect = footer.getBoundingClientRect();
         const vh = window.innerHeight;
         // `vh - rect.top` is how many pixels of the footer are in the viewport
         // (from its top down to the viewport bottom). Clamped to ≥0 so the FAB
         // never shifts when the footer is below the fold.
-        offsetY = Math.max(0, vh - rect.top);
+        const next = Math.max(0, vh - rect.top);
+        const current = untrack(() => offsetY);
+        if (Math.abs(next - current) >= 0.5) {
+          offsetY = next;
+        }
       };
 
-      update();
-      window.addEventListener('scroll', update, { passive: true });
-      window.addEventListener('resize', update, { passive: true });
+      const scheduleSync = () => {
+        if (rafId !== null) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          syncFooterOffset();
+        });
+      };
+
+      syncFooterOffset();
+      window.addEventListener('scroll', scheduleSync, { passive: true });
+      window.addEventListener('resize', scheduleSync, { passive: true });
       cleanup = () => {
-        window.removeEventListener('scroll', update);
-        window.removeEventListener('resize', update);
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        window.removeEventListener('scroll', scheduleSync);
+        window.removeEventListener('resize', scheduleSync);
       };
     };
 

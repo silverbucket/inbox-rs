@@ -73,9 +73,56 @@ describe('fetchFileWithAuth', () => {
 
     expect(mockFetch).toHaveBeenCalledWith(
       'https://storage.5apps.com/user/inbox/files/abc.jpg',
-      { headers: { Authorization: 'Bearer my-token' } },
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer my-token' },
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(result).toBe('blob:test/0');
+  });
+
+  it('returns null when fetch stalls past the bounded timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch.mockImplementation((_url: string, init?: RequestInit) => {
+        const signal = init?.signal ?? undefined;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason));
+        });
+      });
+
+      const pending = fetchFileWithAuth(
+        'https://storage.5apps.com/user',
+        'my-token',
+        'files/stalled.jpg',
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(pending).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns null when response body stalls past the bounded timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: () => new Promise<ArrayBuffer>(() => {}),
+      });
+
+      const pending = fetchFileWithAuth(
+        'https://storage.5apps.com/user',
+        'my-token',
+        'files/stalled-body.jpg',
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(pending).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns null when server returns non-OK response (e.g. 401)', async () => {

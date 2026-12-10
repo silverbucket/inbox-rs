@@ -119,4 +119,11 @@
   .then { color: var(--text-muted); font-size: 0.68rem; }
   .note { margin: 0 1.5rem; padding: 1rem 0 1.3rem; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 0.82rem; }
   @media (max-width: 600px) { .backdrop { padding: 0; place-items: end center; } .modal { max-height: 88dvh; border-radius: 18px 18px 0 0; border-bottom: 0; } .sections { grid-template-columns: 1fr; gap: 1.25rem; } .shortcut-section:last-child { grid-column: auto; } }
+  @media (pointer: coarse), (max-width: 768px), (prefers-reduced-motion: reduce) {
+    .backdrop {
+      background: color-mix(in srgb, var(--overlay) 70%, rgba(0, 0, 0, 0.85));
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
 </style>

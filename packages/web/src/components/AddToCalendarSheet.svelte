@@ -500,7 +500,7 @@
     font-weight: 500;
     font-family: inherit;
     cursor: pointer;
-    transition: all 150ms;
+    transition: background-color 150ms, border-color 150ms, color 150ms, opacity 150ms;
   }
 
   .mode-option:hover {

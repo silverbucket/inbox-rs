@@ -119,7 +119,7 @@
         <h3>{state.kind === 'exporting' ? 'Exporting' : 'Importing'}...</h3>
         <p class="progress-label">{progressLabel(state)}</p>
         <div class="progress-bar">
-          <div class="progress-fill" style="width: {progressPercent}%"></div>
+          <div class="progress-fill" style="transform: scaleX({progressPercent / 100})"></div>
         </div>
 
       {:else if state.kind === 'done'}
@@ -206,10 +206,11 @@
   }
 
   .progress-fill {
+    width: 100%;
     height: 100%;
     background: var(--accent);
-    border-radius: 3px;
-    transition: width 0.2s ease;
+    transform-origin: left;
+    transition: transform 0.2s ease;
   }
 
   .actions {

@@ -34,8 +34,10 @@ import {
   describeTranscriptionError,
 } from './transcribe';
 import {
+  connectionIsSlow,
   connectionPrefersSavingData,
   shouldAutoDownload,
+  summariseTranscriptionModel,
 } from './transcription-store';
 
 describe('shouldAutoDownload', () => {
@@ -43,6 +45,7 @@ describe('shouldAutoDownload', () => {
     enabled: true,
     online: true,
     saveData: false,
+    effectiveType: '4g',
     ready: false,
     downloading: false,
   };
@@ -55,6 +58,9 @@ describe('shouldAutoDownload', () => {
     ['the user switched it off', { enabled: false }],
     ['the browser is offline', { online: false }],
     ['the connection prefers saving data', { saveData: true }],
+    ['the connection is slow-2g', { effectiveType: 'slow-2g' }],
+    ['the connection is 2g', { effectiveType: '2g' }],
+    ['the connection is 3g', { effectiveType: '3g' }],
     ['the model is already cached', { ready: true }],
     ['a download is already running', { downloading: true }],
   ])('stays quiet when %s', (_label, override) => {
@@ -63,13 +69,62 @@ describe('shouldAutoDownload', () => {
 });
 
 describe('connectionPrefersSavingData', () => {
-  it('reads the Network Information saveData flag when present', () => {
+  it('reads the Network Information saveData flag and slow effectiveType when present', () => {
     expect(
       connectionPrefersSavingData({
         connection: { saveData: true },
       } as unknown as Navigator),
     ).toBe(true);
+    for (const effectiveType of ['slow-2g', '2g', '3g']) {
+      expect(
+        connectionIsSlow({
+          connection: { effectiveType },
+        } as unknown as Navigator),
+      ).toBe(true);
+      expect(
+        connectionPrefersSavingData({
+          connection: { saveData: false, effectiveType },
+        } as unknown as Navigator),
+      ).toBe(true);
+    }
+    expect(
+      connectionPrefersSavingData({
+        connection: { saveData: false, effectiveType: '4g' },
+      } as unknown as Navigator),
+    ).toBe(false);
     expect(connectionPrefersSavingData({} as Navigator)).toBe(false);
+  });
+});
+
+describe('summariseTranscriptionModel', () => {
+  const idleModel = {
+    ready: false,
+    downloading: false,
+    percent: 0,
+    error: '',
+    checked: true,
+  };
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'connection');
+  });
+
+  it('explains why auto-download is deferred on slow cellular vs save-data', () => {
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: false, effectiveType: '3g' },
+    });
+    expect(summariseTranscriptionModel(idleModel, true, true)).toMatch(
+      /Slow connection detected/i,
+    );
+
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: true, effectiveType: '3g' },
+    });
+    expect(summariseTranscriptionModel(idleModel, true, true)).toMatch(
+      /Data saver is on/i,
+    );
   });
 });
 
@@ -199,6 +254,22 @@ describe('scheduleAutoTranscriptionDownload', () => {
     });
     await runScheduler();
     expect(assets.downloadTranscriptionAssets).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'slow-2g',
+    '2g',
+    '3g',
+  ])('stays quiet on a %s connection, while still allowing manual download', async (effectiveType) => {
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: false, effectiveType },
+    });
+    const mod = await runScheduler();
+    expect(assets.downloadTranscriptionAssets).not.toHaveBeenCalled();
+
+    await mod.downloadTranscriptionModel();
+    expect(assets.downloadTranscriptionAssets).toHaveBeenCalledTimes(1);
   });
 
   it('stays quiet while offline', async () => {

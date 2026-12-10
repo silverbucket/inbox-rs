@@ -31,7 +31,7 @@ import type {
   NoteItem,
   TodoItem,
 } from '@inbox-rs/rs-module';
-import { get, writable } from 'svelte/store';
+import { get } from 'svelte/store';
 import {
   CaldavError,
   createEntry,
@@ -55,6 +55,14 @@ import {
   entryInCalendar,
   updateCalendarAccount,
 } from './calendar-accounts';
+import {
+  CALENDAR_SYNC_STATE_KEY,
+  type CalendarStatus,
+  calendarSyncStatus,
+  cardSyncErrors,
+  entryKindFor,
+  windowStart,
+} from './calendar-card';
 import { entryUrl } from './ics';
 import { describeRecurrence, knownZone, nextOccurrence } from './recurrence';
 import { clearPostedEntry, toDateInputValue } from './schedule';
@@ -66,12 +74,21 @@ import {
   restoring,
   storeCollection,
   storeItem,
+  syncing,
   updateItem,
 } from './stores';
 import { showToast } from './toast';
 
+export {
+  type CalendarStatus,
+  calendarSyncStatus,
+  cardSyncErrors,
+  entryKindFor,
+  windowStart,
+};
+
 // Kept from the task-only sync, so its baselines and tokens carry over.
-const STATE_KEY = 'inbox-rs:task-sync';
+const STATE_KEY = CALENDAR_SYNC_STATE_KEY;
 
 interface Baseline {
   /** `fingerprint()` of the card as last synced. */
@@ -116,29 +133,6 @@ function saveState(state: SyncState): void {
 }
 
 // ---- Status, for the UI ----
-
-export interface CalendarStatus {
-  syncing?: boolean;
-  lastSync?: string;
-  error?: string;
-}
-
-function initialStatus(): Record<string, CalendarStatus> {
-  return Object.fromEntries(
-    Object.entries(loadState()).map(([id, cal]) => [
-      id,
-      { lastSync: cal.lastSync, error: cal.error },
-    ]),
-  );
-}
-
-/** Per calendar href: when it last synced and the last error, if any. */
-export const calendarSyncStatus = writable<Record<string, CalendarStatus>>(
-  initialStatus(),
-);
-
-/** Per card id: why its entry couldn't be created, moved or saved. */
-export const cardSyncErrors = writable<Record<string, string>>({});
 
 function setStatus(calendarId: string, patch: CalendarStatus) {
   calendarSyncStatus.update((all) => ({
@@ -215,34 +209,6 @@ function syncTargets(): SyncTarget[] {
 const isTodoish = (item: InboxItem) => item.isTodo || item.type === 'todo';
 
 /** Start of today, local time — the edge of "nothing in the past". */
-export function windowStart(now = new Date()): Date {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  return start;
-}
-
-/** The entry kind a card would get on a calendar, or null when it can't. */
-export function entryKindFor(
-  item: InboxItem,
-  components: Array<'event' | 'task'>,
-  now = new Date(),
-): 'event' | 'task' | null {
-  if (item.archived) return null;
-  if (isTodoish(item)) {
-    if (item.completed) return null;
-    return components.includes('task') ? 'task' : null;
-  }
-  if (!item.startsAt) return null;
-  const kind = item.scheduleKind ?? 'event';
-  if (!components.includes(kind)) return null;
-  if (kind === 'event') {
-    const end = new Date(item.endsAt ?? item.startsAt);
-    if (item.allDay) end.setHours(23, 59, 59, 999);
-    if (end < windowStart(now)) return null; // history stays off calendars
-  }
-  return kind;
-}
-
 // ---- Field mapping (exported for tests) ----
 
 /** All-day values are local dates; timed ones are instants. */
@@ -1748,12 +1714,50 @@ let started = false;
 export function initCalendarSync(): void {
   if (started) return;
   started = true;
-  const kick = () => {
-    if (syncTargets().length > 0) void runCalendarSync();
+  const getOptionalStore = <T>(read: () => T): T | undefined => {
+    try {
+      return read();
+    } catch {
+      return undefined;
+    }
   };
+  const syncingStore = getOptionalStore(() => syncing);
+  const isRsBusy = () =>
+    get(restoring) || (syncingStore ? get(syncingStore) : false);
+  let deferred = false;
+  let deferredTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const kick = () => {
+    if (syncTargets().length === 0) return;
+    if (isRsBusy()) {
+      deferred = true;
+      return;
+    }
+    deferred = false;
+    clearTimeout(deferredTimer);
+    void runCalendarSync();
+  };
+
+  const flushDeferred = () => {
+    if (!deferred || isRsBusy()) return;
+    clearTimeout(deferredTimer);
+    deferredTimer = setTimeout(() => {
+      if (deferred && !isRsBusy()) {
+        kick();
+      }
+    }, 250);
+  };
+
+  syncingStore?.subscribe((active) => {
+    if (!active) flushDeferred();
+  });
+
   restoring.subscribe((value) => {
     if (value) return;
-    void migrateLegacySync().then(kick);
+    void migrateLegacySync().then(() => {
+      if (deferred) flushDeferred();
+      else kick();
+    });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Date.now() - lastRun > 60_000)
@@ -1763,6 +1767,10 @@ export function initCalendarSync(): void {
   const schedule = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (isRsBusy()) {
+        if (hasPendingWork()) deferred = true;
+        return;
+      }
       if (hasPendingWork()) kick();
     }, 2000);
   };

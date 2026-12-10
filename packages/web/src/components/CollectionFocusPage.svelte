@@ -67,9 +67,12 @@
     }
   }
 
-  let isTouchDevice = $state(false);
+  let isTouchDevice = $state(
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false),
+  );
   $effect(() => {
-    const mql = window.matchMedia('(pointer: coarse)');
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    if (!mql) return;
     isTouchDevice = mql.matches;
     const handler = (e: MediaQueryListEvent) => { isTouchDevice = e.matches; };
     mql.addEventListener('change', handler);
@@ -537,6 +540,20 @@
       content: '';
       position: absolute;
       inset: -8px -5px;
+    }
+  }
+
+  @media (pointer: coarse), (max-width: 768px), (prefers-reduced-motion: reduce) {
+    .focus-overlay {
+      background: color-mix(in srgb, var(--overlay) 70%, rgba(0, 0, 0, 0.85));
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .focus-toolbar {
+      background: var(--surface);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
   }
 

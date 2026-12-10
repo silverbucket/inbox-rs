@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from './markdown';
+import DOMPurify from 'dompurify';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearMarkdownCache, langModules, renderMarkdown } from './markdown';
 
 describe('renderMarkdown', () => {
+  beforeEach(() => {
+    clearMarkdownCache();
+  });
   it('sanitizes raw html, inline handlers, and javascript urls', async () => {
     const html = await renderMarkdown(
       [
@@ -120,5 +124,71 @@ describe('renderMarkdown', () => {
     );
     expect(html).toContain('<a href="#/todos">todos</a>');
     expect(html).toContain('<a href="#/item/abc-1">item</a>');
+  });
+
+  it('caches repeated renders and serves cache hits without re-sanitizing', async () => {
+    const sanitizeSpy = vi.spyOn(DOMPurify, 'sanitize');
+    try {
+      const source = '# Cached heading\n\n**bold** text';
+      const first = await renderMarkdown(source);
+      const second = await renderMarkdown(source);
+
+      expect(second).toBe(first);
+      expect(sanitizeSpy).toHaveBeenCalledTimes(1);
+
+      clearMarkdownCache();
+      const third = await renderMarkdown(source);
+      expect(third).toBe(first);
+      expect(sanitizeSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it('evicts the least-recently-used entry once the cache exceeds 150 items', async () => {
+    const sanitizeSpy = vi.spyOn(DOMPurify, 'sanitize');
+    try {
+      for (let i = 0; i < 150; i++) {
+        await renderMarkdown(`entry-${i}`);
+      }
+      expect(sanitizeSpy).toHaveBeenCalledTimes(150);
+
+      // Touch entry-0 so entry-1 becomes the least-recently-used entry.
+      await renderMarkdown('entry-0');
+      expect(sanitizeSpy).toHaveBeenCalledTimes(150);
+
+      // Insert 151st entry — should evict entry-1, keeping entry-0 warm.
+      await renderMarkdown('entry-150');
+      expect(sanitizeSpy).toHaveBeenCalledTimes(151);
+
+      await renderMarkdown('entry-0');
+      expect(sanitizeSpy).toHaveBeenCalledTimes(151);
+
+      await renderMarkdown('entry-1');
+      expect(sanitizeSpy).toHaveBeenCalledTimes(152);
+    } finally {
+      sanitizeSpy.mockRestore();
+    }
+  });
+
+  it('does not cache output when a recognized fenced language fails to load', async () => {
+    const originalLoader = langModules.dockerfile;
+    const flakyLoader = vi
+      .fn<typeof originalLoader>()
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockImplementationOnce(() => originalLoader());
+    langModules.dockerfile = flakyLoader;
+
+    try {
+      const source = '```dockerfile\nFROM node:20\n```';
+      const first = await renderMarkdown(source);
+      expect(first).toContain('<pre><code>FROM node:20');
+
+      const second = await renderMarkdown(source);
+      expect(second).toContain('class="hljs language-dockerfile"');
+      expect(flakyLoader).toHaveBeenCalledTimes(2);
+    } finally {
+      langModules.dockerfile = originalLoader;
+    }
   });
 });

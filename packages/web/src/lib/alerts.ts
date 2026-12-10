@@ -3,7 +3,9 @@ import { get, writable } from 'svelte/store';
 import {
   ALERT_GRACE_MS,
   alertKey,
+  alertTimeFor,
   collectDueAlerts,
+  eligibleForAlert,
   pruneFiredKeys,
 } from './alerts-core';
 import { now } from './now';
@@ -118,13 +120,36 @@ function deliver(due: InboxItem[]): void {
   for (const item of due) void osNotify(item);
 }
 
+// Cached subset of alert-eligible items and their earliest alert timestamp,
+// updated when `items` changes so the 30s `now` heartbeat is O(1) whenever
+// nothing is scheduled or due yet (no full-map scan, no localStorage parse).
+let eligibleItems: InboxItem[] = [];
+let earliestAlertMs = Number.POSITIVE_INFINITY;
+
+function rebuildEligible(map: Record<string, InboxItem>): void {
+  const next: InboxItem[] = [];
+  let earliest = Number.POSITIVE_INFINITY;
+  for (const item of Object.values(map)) {
+    if (!eligibleForAlert(item)) continue;
+    const due = alertTimeFor(item);
+    if (due === null) continue;
+    next.push(item);
+    if (due < earliest) earliest = due;
+  }
+  eligibleItems = next;
+  earliestAlertMs = earliest;
+}
+
 function check(): void {
-  const map = get(items);
+  if (eligibleItems.length === 0) return;
+  const nowMs = Date.now();
+  if (nowMs < earliestAlertMs) return;
+
   const fired = loadFired();
   const { fire, expire } = collectDueAlerts(
-    Object.values(map),
+    eligibleItems,
     fired,
-    Date.now(),
+    nowMs,
     ALERT_GRACE_MS,
   );
   if (fire.length === 0 && expire.length === 0) return;
@@ -141,11 +166,13 @@ function check(): void {
 }
 
 let initialized = false;
+const ITEM_BURST_COALESCE_MS = 100;
 
 /**
  * Start the scheduler. Idempotent; call once from the app shell. Subscribes
- * to `items` (new/edited schedules re-check immediately) and `now` (the 30s
- * heartbeat, which also ticks on visibilitychange → visible).
+ * to `items` (new/edited schedules re-check promptly, coalesced across rapid
+ * sync bursts) and `now` (the 30s heartbeat, which also ticks on
+ * visibilitychange → visible).
  */
 export function initAlerts(): void {
   if (initialized) return;
@@ -155,14 +182,29 @@ export function initAlerts(): void {
   // Deferred until items actually load — at startup the store is empty, and
   // pruning against it would wipe every key and re-fire old alerts.
   let pruned = false;
-  items.subscribe((map) => {
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  let latestMap: Record<string, InboxItem> = get(items);
+
+  const processItems = (map: Record<string, InboxItem>) => {
     if (!pruned && Object.keys(map).length > 0) {
       pruned = true;
       const fired = loadFired();
-      const kept = pruneFiredKeys([...fired], map, Date.now());
-      if (kept.length !== fired.size) saveFired(new Set(kept));
+      if (fired.size > 0) {
+        const kept = pruneFiredKeys([...fired], map, Date.now());
+        if (kept.length !== fired.size) saveFired(new Set(kept));
+      }
     }
+    rebuildEligible(map);
     check();
+  };
+
+  items.subscribe((map) => {
+    latestMap = map;
+    if (pendingTimer !== null) return;
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      processItems(latestMap);
+    }, ITEM_BURST_COALESCE_MS);
   });
   now.subscribe(check);
 }
