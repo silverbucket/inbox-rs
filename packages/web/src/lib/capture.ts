@@ -1,7 +1,6 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
 import { cleanTags } from '@inbox-rs/rs-module';
 import { get } from 'svelte/store';
-import { fillNewBookmark } from './article-copy';
 import {
   buildBookmarkItem,
   buildDocumentItem,
@@ -120,7 +119,12 @@ export async function captureDetected(
   // metadata, then keep its article, in the background — the capture itself
   // must never wait on (or fail because of) the link preview service.
   if (built.item.type === 'bookmark') {
-    void fillNewBookmark(built.item);
+    const bookmark = built.item;
+    void import('./article-copy')
+      .then((m) => m.fillNewBookmark(bookmark))
+      .catch(() => {
+        // Background enrichment must never fail a capture.
+      });
   }
   return { item: built.item };
 }

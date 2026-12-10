@@ -17,8 +17,6 @@
     appConfig, setActiveGroupFilters,
   } from './lib/stores';
   import { initAlerts, setAlertOpenHandler } from './lib/alerts';
-  import { startArticleCatchUp } from './lib/article-copy';
-  import { initCalendarSync } from './lib/calendar-sync';
   import { scheduleAutoTranscriptionDownload } from './lib/transcription-store';
   import {
     type CaptureOptions,
@@ -31,15 +29,17 @@
   import { parseHash, formatRoute, pageUsesFilters, type Page, type Route } from './lib/route';
   import { itemIdFromHref } from './lib/item-links';
   import { layout } from './lib/layout';
-  import SettingsModal from './components/SettingsModal.svelte';
   import type { SectionId } from './lib/settings-sections';
-  import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.svelte';
-  import CommandPalette from './components/CommandPalette.svelte';
   import { modLabel } from './lib/platform';
   import type { Plan } from './lib/plan';
   import { NO_TAG_FILTER, splitTitleTags, type TagFilter } from './lib/tags';
 
   type LazyComponent = Component<Record<string, unknown>>;
+  type SettingsModalComponentType = Component<
+    { open: boolean; initialSection?: SectionId },
+    Record<string, never>,
+    'open'
+  >;
   // Svelte 5 components are functions, not classes — InstanceType<> doesn't
   // apply. bind:this yields the component's exports, so type the handle.
   type UserMenuHandle = { openConnectMenu: () => Promise<void> };
@@ -61,6 +61,9 @@
   let GroupBoardPageComponent = $state<LazyComponent | null>(null);
   let CollectionFormModalComponent = $state<LazyComponent | null>(null);
   let GroupFormModalComponent = $state<LazyComponent | null>(null);
+  let SettingsModalComponent = $state<SettingsModalComponentType | null>(null);
+  let KeyboardShortcutsModalComponent = $state<LazyComponent | null>(null);
+  let CommandPaletteComponent = $state<LazyComponent | null>(null);
   // Collection to pre-select when opening the add-entry modal. Used by the
   // per-row quick-add on the Todos page so the new todo lands in the same
   // collection as the row the user is adding alongside. `null` is an explicit
@@ -226,6 +229,27 @@
     );
   }
 
+  async function loadSettingsModal() {
+    SettingsModalComponent ??= await loadLazy<SettingsModalComponentType>(
+      () => import('./components/SettingsModal.svelte'),
+      () => { settingsOpen = false; },
+    );
+  }
+
+  async function loadKeyboardShortcutsModal() {
+    KeyboardShortcutsModalComponent ??= await loadLazy<LazyComponent>(
+      () => import('./components/KeyboardShortcutsModal.svelte'),
+      () => { shortcutHelpOpen = false; },
+    );
+  }
+
+  async function loadCommandPalette() {
+    CommandPaletteComponent ??= await loadLazy<LazyComponent>(
+      () => import('./components/CommandPalette.svelte'),
+      () => { commandPaletteOpen = false; },
+    );
+  }
+
   // ---- Route ↔ filter sync ----
   // Source of truth for filters is `appConfig.activeGroupFilters`. URL params
   // are an optional override applied once on load (or when the URL changes).
@@ -289,22 +313,85 @@
     // page or filter is active. Idempotent across remounts.
     setAlertOpenHandler(openView);
     initAlerts();
-    // Two-way sync for calendars opted in under Settings → Calendars.
-    initCalendarSync();
 
     // Fetch the offline transcription model in the background once the app
     // is idle, so the first voice note transcribes without a visible
     // download. Never delays startup; see transcription-store.ts.
     scheduleAutoTranscriptionDownload();
 
-    // Links that arrive without their article (shared from a phone, saved
-    // by the extension's right-click menu) get it while the app is open.
-    const stopArticleCatchUp = startArticleCatchUp();
+    // Defer background sync modules until after initial render so CalDAV
+    // and article-copy machinery stay out of the critical startup chunk.
+    let destroyed = false;
+    let stopArticleCatchUp: (() => void) | undefined;
+    let calendarSyncState: 'idle' | 'loading' | 'started' = 'idle';
+    let articleCatchUpState: 'idle' | 'loading' | 'started' = 'idle';
+
+    const startBackgroundTasks = () => {
+      if (destroyed) return;
+      // Two-way sync for calendars opted in under Settings → Calendars.
+      if (calendarSyncState === 'idle') {
+        calendarSyncState = 'loading';
+        void import('./lib/calendar-sync')
+          .then(({ initCalendarSync }) => {
+            if (destroyed) return;
+            calendarSyncState = 'started';
+            initCalendarSync();
+          })
+          .catch((error) => {
+            calendarSyncState = 'idle';
+            console.error('Failed to start calendar sync', error);
+          });
+      }
+
+      // Links that arrive without their article (shared from a phone, saved
+      // by the extension's right-click menu) get it while the app is open.
+      if (articleCatchUpState === 'idle') {
+        articleCatchUpState = 'loading';
+        void import('./lib/article-copy')
+          .then(({ startArticleCatchUp }) => {
+            if (destroyed) return;
+            articleCatchUpState = 'started';
+            stopArticleCatchUp = startArticleCatchUp();
+          })
+          .catch((error) => {
+            articleCatchUpState = 'idle';
+            console.error('Failed to start article catch-up', error);
+          });
+      }
+    };
+
+    const retryBackgroundTasks = () => {
+      if (calendarSyncState === 'idle' || articleCatchUpState === 'idle') {
+        startBackgroundTasks();
+      }
+    };
+    window.addEventListener('online', retryBackgroundTasks);
+
+    const win = window as Window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout: number },
+      ) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    let idleHandle: number | undefined;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    if (win.requestIdleCallback) {
+      idleHandle = win.requestIdleCallback(startBackgroundTasks, {
+        timeout: 2000,
+      });
+    } else {
+      timeoutHandle = setTimeout(startBackgroundTasks, 0);
+    }
 
     return () => {
+      destroyed = true;
+      if (idleHandle !== undefined) win.cancelIdleCallback?.(idleHandle);
+      if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      window.removeEventListener('online', retryBackgroundTasks);
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', handlePopState);
-      stopArticleCatchUp();
+      stopArticleCatchUp?.();
     };
   });
 
@@ -368,6 +455,18 @@
     if (showGroupForm) void loadGroupFormModal();
   });
 
+  $effect(() => {
+    if (settingsOpen) void loadSettingsModal();
+  });
+
+  $effect(() => {
+    if (shortcutHelpOpen) void loadKeyboardShortcutsModal();
+  });
+
+  $effect(() => {
+    if (commandPaletteOpen) void loadCommandPalette();
+  });
+
   // Lock body scroll when any modal is open (including iOS Safari). Each
   // lazy-loaded modal counts only once its component is available — the same
   // condition that renders it — so the lock can never engage for a modal that
@@ -378,9 +477,9 @@
     || (showCollectionForm && !!CollectionFormModalComponent)
     || (showGroupForm && !!GroupFormModalComponent)
     || captureSheetOpen
-    || settingsOpen
-    || shortcutHelpOpen
-    || commandPaletteOpen
+    || (settingsOpen && !!SettingsModalComponent)
+    || (shortcutHelpOpen && !!KeyboardShortcutsModalComponent)
+    || (commandPaletteOpen && !!CommandPaletteComponent)
     // The focus popup scrolls internally; locking the body keeps the page
     // underneath at its scroll position for when the popup closes.
     || (route.page === 'collection' && !!CollectionFocusPageComponent)
@@ -1060,12 +1159,14 @@
     tags={filterTags('inbox')}
   />
 {/if}
-<SettingsModal bind:open={settingsOpen} initialSection={settingsInitialSection}/>
-{#if shortcutHelpOpen}
-  <KeyboardShortcutsModal onclose={() => shortcutHelpOpen = false} />
+{#if settingsOpen && SettingsModalComponent}
+  <SettingsModalComponent bind:open={settingsOpen} initialSection={settingsInitialSection}/>
 {/if}
-{#if commandPaletteOpen}
-  <CommandPalette {commands} onrun={runCommand} onclose={() => commandPaletteOpen = false} />
+{#if shortcutHelpOpen && KeyboardShortcutsModalComponent}
+  <KeyboardShortcutsModalComponent onclose={() => shortcutHelpOpen = false} />
+{/if}
+{#if commandPaletteOpen && CommandPaletteComponent}
+  <CommandPaletteComponent {commands} onrun={runCommand} onclose={() => commandPaletteOpen = false} />
 {/if}
 <Toast />
 

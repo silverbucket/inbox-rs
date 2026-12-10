@@ -103,24 +103,76 @@ function normalizeUrl(input: RequestInfo | URL): string | null {
   return `${url.pathname}${url.search}`;
 }
 
+const CLEANUP_THROTTLE_MS = 60_000;
+let lastCleanupAt = 0;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+let dbFactory: IDBFactory | undefined;
+
+function resetDb(db?: IDBDatabase) {
+  dbPromise = null;
+  dbFactory = undefined;
+  if (db) {
+    try {
+      db.close();
+    } catch {
+      // ignore close errors during teardown
+    }
+  }
+}
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise && dbFactory === indexedDB) return dbPromise;
+  dbFactory = indexedDB;
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME, { keyPath: 'url' });
+      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+        request.result.createObjectStore(STORE_NAME, { keyPath: 'url' });
+      }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        if (dbPromise === opening) resetDb(db);
+        else db.close();
+      };
+      db.onclose = () => {
+        if (dbPromise === opening) resetDb();
+      };
+      db.onerror = () => {
+        if (dbPromise === opening) resetDb();
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      if (dbPromise === opening) resetDb();
+      reject(request.error);
+    };
+    request.onblocked = () => {
+      if (dbPromise === opening) resetDb();
+      reject(new Error('IndexedDB open blocked'));
+    };
   });
+  dbPromise = opening;
+  return opening;
 }
 
 async function withStore<T>(
   mode: IDBTransactionMode,
   fn: (store: IDBObjectStore) => IDBRequest<T> | undefined,
 ): Promise<T | undefined> {
-  const db = await openDb();
+  let db = await openDb();
+  let tx: IDBTransaction;
+  try {
+    tx = db.transaction(STORE_NAME, mode);
+  } catch {
+    // Handle a connection the browser closed silently without firing onclose.
+    resetDb(db);
+    db = await openDb();
+    tx = db.transaction(STORE_NAME, mode);
+  }
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, mode);
     const store = tx.objectStore(STORE_NAME);
     const request = fn(store);
     let result: T | undefined;
@@ -130,14 +182,10 @@ async function withStore<T>(
       };
       request.onerror = () => reject(request.error);
     }
-    tx.oncomplete = () => {
-      db.close();
-      resolve(result);
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () =>
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -184,9 +232,17 @@ export function formatTranscriptionAssetBytes(bytes: number): string {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
 }
 
-export async function cleanupExpiredTranscriptionAssets() {
+export async function cleanupExpiredTranscriptionAssets(force = false) {
   if (typeof indexedDB === 'undefined') return;
   const now = Date.now();
+  if (
+    !force &&
+    lastCleanupAt > 0 &&
+    now >= lastCleanupAt &&
+    now - lastCleanupAt < CLEANUP_THROTTLE_MS
+  ) {
+    return;
+  }
   for (const asset of await getAllAssets()) {
     if (
       !assetUrls.has(asset.url) ||
@@ -196,6 +252,7 @@ export async function cleanupExpiredTranscriptionAssets() {
       await deleteAsset(asset.url);
     }
   }
+  lastCleanupAt = now;
 }
 
 export async function getTranscriptionAssetStatus(): Promise<TranscriptionAssetStatus> {

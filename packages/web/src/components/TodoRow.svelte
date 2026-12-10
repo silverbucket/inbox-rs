@@ -15,8 +15,11 @@
   import TagChips from './tags/TagChips.svelte';
   import { itemTags } from '../lib/tags';
   import { calendarAccounts } from '../lib/calendar-accounts';
-  import { cardCalendar } from '../lib/calendar-card';
-  import { calendarSyncStatus, cardSyncErrors } from '../lib/calendar-sync';
+  import {
+    calendarSyncStatus,
+    cardCalendar,
+    cardSyncErrors,
+  } from '../lib/calendar-card';
   import { collections } from '../lib/collections-store';
 
   let {
@@ -100,9 +103,27 @@
   // A todo that just follows its collection's calendar link wears a small
   // calendar mark inside the collection pill — one chip, not two that both
   // say "Work". Anything else (its own calendar, a problem) gets the chip.
-  const calInfo = $derived(
-    cardCalendar(todo, $collections, $calendarAccounts, $cardSyncErrors, $calendarSyncStatus),
-  );
+  // Skip subscribing to calendar stores when neither the item nor its
+  // collection has any calendar linkage.
+  const calInfo = $derived.by(() => {
+    if (
+      !todo.eventUrl &&
+      (todo.calendarSync === false ||
+        !todo.collectionId ||
+        (collection &&
+          collection.id === todo.collectionId &&
+          (collection.archived || !collection.calendar)))
+    ) {
+      return null;
+    }
+    return cardCalendar(
+      todo,
+      $collections,
+      $calendarAccounts,
+      $cardSyncErrors,
+      $calendarSyncStatus,
+    );
+  });
   const followsLink = $derived(
     !!calInfo && calInfo.viaCollection && calInfo.mode === 'sync' && !calInfo.error,
   );
@@ -131,7 +152,11 @@
   const createdTitle = $derived(new Date(todo.createdAt).toLocaleString());
 
   const scheduledLabel = $derived(todo.startsAt ? formatScheduled(todo) : '');
-  const scheduleOverdue = $derived(isOverdue(todo, $now));
+  // Only subscribe to the minute clock when the todo actually has a pending
+  // schedule — unscheduled or completed rows never become overdue.
+  const scheduleOverdue = $derived(
+    !!todo.startsAt && !todo.completed && isOverdue(todo, $now),
+  );
 
   async function toggleCompleted(e: Event) {
     e.stopPropagation();
@@ -462,7 +487,7 @@
         {#if calInfo.name !== collectionName}<span class="pill-cal-name">{calInfo.name}</span>{/if}
       {/if}
     </span>
-    {#if !followsLink}
+    {#if calInfo && !followsLink}
       <CalendarChip item={todo} context={viewing} />
     {/if}
     {#if showTypeIcon}
@@ -514,6 +539,7 @@
     transition: background 150ms, border-color 150ms, box-shadow 150ms;
     -webkit-tap-highlight-color: transparent;
     min-width: 0;
+    contain: layout style;
   }
 
   /* Rows scroll vertically; horizontal drags are ours (swipe actions). */

@@ -28,7 +28,8 @@ vi.mock('./article-copy', () => ({ fillNewBookmark }));
 
 import { captureDetected, captureFile, downloadDirectImage } from './capture';
 
-afterEach(() => {
+afterEach(async () => {
+  await vi.dynamicImportSettled();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -167,7 +168,9 @@ describe('captureDetected', () => {
 
   it('fetches the preview and the article of a new bookmark in the background', async () => {
     const res = await captureDetected('https://example.com');
-    expect(fillNewBookmark).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(fillNewBookmark).toHaveBeenCalledOnce();
+    });
     expect(fillNewBookmark).toHaveBeenCalledWith(res?.item);
   });
 

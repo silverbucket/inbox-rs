@@ -154,6 +154,13 @@
     mask-image: linear-gradient(to bottom, #000 calc(100% - 1.4rem), transparent);
   }
 
+  @media (pointer: coarse), (max-width: 768px) {
+    .body {
+      mask-image: none;
+      -webkit-mask-image: none;
+    }
+  }
+
   .body > :global(*) {
     flex-shrink: 0;
   }

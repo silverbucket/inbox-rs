@@ -221,7 +221,7 @@
     aria-valuemax={queue.length}
     aria-valuenow={current ? index : queue.length}
   >
-    <div class="bar" style="width: {queue.length ? ((current ? index : queue.length) / queue.length) * 100 : 100}%"></div>
+    <div class="bar" style="transform: scaleX({queue.length ? (current ? index : queue.length) / queue.length : 1})"></div>
   </div>
 
   {#if current}
@@ -365,9 +365,11 @@
   }
 
   .bar {
+    width: 100%;
     height: 100%;
     background: var(--accent);
-    transition: width 0.2s ease-out;
+    transform-origin: left;
+    transition: transform 0.2s ease-out;
   }
 
   .subject {

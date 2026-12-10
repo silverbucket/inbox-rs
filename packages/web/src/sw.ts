@@ -29,7 +29,8 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// registerType: 'prompt' — app-loader.js posts SKIP_WAITING to a waiting worker.
+// app-loader.js posts SKIP_WAITING once a new worker finishes installing so
+// the update activates immediately and triggers a controlled reload.
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
 });
@@ -55,16 +56,17 @@ registerRoute(
   }),
 );
 
-// Lazy-only heavyweights excluded from the precache (see vite.config.ts);
-// CacheFirst still makes them offline-available after first use (hashed
-// filenames are immutable, so CacheFirst is safe).
+// Runtime cache for immutable hashed Vite chunks under /assets/ (lazy-loaded
+// chunks excluded from the precache like transformers, MarkdownEditor,
+// LinkCalendarSheet, SettingsModal, plus fallback history chunks across SW
+// updates). Content-hashed filenames are immutable, so CacheFirst is safe.
 registerRoute(
-  /\/assets\/(transformers|MarkdownEditor)-[^/]*\.(js|css)$/,
+  /\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css)$/,
   new CacheFirst({
     cacheName: 'lazy-chunks',
     plugins: [
       new ExpirationPlugin({
-        maxEntries: 12,
+        maxEntries: 60,
         maxAgeSeconds: 60 * 60 * 24 * 60, // 60 days
       }),
       new CacheableResponsePlugin({ statuses: [0, 200] }),

@@ -84,6 +84,19 @@
   } = $props();
 
   let collapsed = $state(readCollapsed());
+  let isTouchDevice = $state(
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false),
+  );
+  $effect(() => {
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    if (!mql) return;
+    isTouchDevice = mql.matches;
+    const handler = (e: MediaQueryListEvent) => {
+      isTouchDevice = e.matches;
+    };
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  });
 
   let expandedGroups = $state<Set<string>>(new Set());
 
@@ -744,7 +757,7 @@
               class="groups-dnd"
               use:dragHandleZone={{
                 items: dndGroups,
-                flipDurationMs: 200,
+                flipDurationMs: isTouchDevice ? 0 : 200,
                 dropTargetStyle: {},
                 type: 'sidebar-groups',
                 // The zone container is not itself an interactive control, and
@@ -839,7 +852,7 @@
                         class="collections-dnd"
                         use:dragHandleZone={{
                           items: cols,
-                          flipDurationMs: 200,
+                          flipDurationMs: isTouchDevice ? 0 : 200,
                           dropTargetStyle: {},
                           type: `sidebar-cols-${group.id}`,
                           useCursorForDetection: true,

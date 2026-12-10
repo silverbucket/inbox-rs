@@ -18,6 +18,31 @@ const isStaging = process.env.STAGING_BUILD === '1';
 export default defineConfig(({ command }) => ({
   plugins: [
     svelte(),
+    {
+      name: 'mark-staged-boot-manifest',
+      enforce: 'post',
+      generateBundle: {
+        order: 'post',
+        handler(_options, bundle) {
+          const asset = bundle['asset-manifest.json'];
+          if (
+            !asset ||
+            asset.type !== 'asset' ||
+            typeof asset.source !== 'string'
+          ) {
+            return;
+          }
+          const manifest = JSON.parse(asset.source) as Record<
+            string,
+            Record<string, unknown>
+          >;
+          for (const key of ['src/main.ts', 'src/capture/main.ts']) {
+            if (manifest[key]) manifest[key].stagedMount = true;
+          }
+          asset.source = JSON.stringify(manifest, null, 2);
+        },
+      },
+    },
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -67,6 +92,9 @@ export default defineConfig(({ command }) => ({
           // the CalDAV relay), so its sheet loads on first use.
           'assets/LinkCalendarSheet-*.js',
           'assets/LinkCalendarSheet-*.css',
+          // Extension/add-on download page is network-only and loads on demand.
+          'assets/PluginsPage-*.js',
+          'assets/PluginsPage-*.css',
         ],
       },
     }),

@@ -23,6 +23,7 @@ import { replayCardDrafts } from './card-draft-recovery';
 import { cleanForStorage } from './clean-for-storage';
 import { pinItemsFirst } from './collection-todos';
 import { mergeConflictEvent } from './merge-conflict';
+import { getNetworkQuality } from './network';
 import { todayStart } from './now';
 import { consumeFreshAuthorization } from './oauth-state';
 import { applyPlan, clearPlan, moveItemToDay, type Plan } from './plan';
@@ -591,13 +592,19 @@ if (typeof window !== 'undefined') {
     browserOnline.set(false);
     stopSyncIndicator();
   });
-  window.addEventListener('online', () => browserOnline.set(true));
+  window.addEventListener('online', () => {
+    browserOnline.set(true);
+    retryDeferredBlobLoads();
+  });
 }
 rs.on('network-offline', () => {
   storageReachable.set(false);
   stopSyncIndicator();
 });
-rs.on('network-online', () => storageReachable.set(true));
+rs.on('network-online', () => {
+  storageReachable.set(true);
+  retryDeferredBlobLoads();
+});
 
 rs.on('wire-busy', showSync);
 rs.on('wire-done', () => {
@@ -609,10 +616,9 @@ rs.on('sync-done', (event: unknown) => {
   if ((event as { completed?: boolean } | undefined)?.completed !== false) {
     syncedThisSession.set(true);
   }
+  flushPendingItemChanges();
   if (awaitingFirstSync) {
     awaitingFirstSync = false;
-    // Synced items sit in the change buffer briefly; land them first.
-    flushPendingItemChanges();
     startup.sessionSettled();
   }
   hideSync();
@@ -689,7 +695,10 @@ rs.on('disconnected', () => {
   blobUrls.set({});
   blobLruOrder.length = 0;
   pendingBlobLoads.clear();
+  deferredOnlineBlobLoads.clear();
   revokedBlobPaths.clear();
+  locallyWrittenFiles.clear();
+  clearPendingChanges();
 
   connected.set(false);
   userAddress.set('');
@@ -816,6 +825,7 @@ const inboxRef = getInbox();
  * until storage is connected (the buffer lives in the connection block).
  */
 let flushPendingItemChanges: () => void = () => {};
+let clearPendingChanges: () => void = () => {};
 
 if (inboxRef) {
   // The change event payload is documented in remotestoragejs but typed as
@@ -833,8 +843,7 @@ if (inboxRef) {
   // record and re-runs every derived store (sortedItems sort, collectionItems
   // rebuild, migration recount) per event — O(N²) during a bulk sync. A 50ms
   // window coalesces a sync burst into a handful of updates while staying
-  // imperceptible for a single incoming change. Collections/groups/config
-  // change rarely and are still applied immediately below.
+  // imperceptible for a single incoming change.
   type PendingItemChange = {
     value: object | null; // null = delete
     /** RS event origin: 'local' is the startup cache replay. */
@@ -843,7 +852,13 @@ if (inboxRef) {
   const pendingItemChanges = new Map<string, PendingItemChange>();
   let itemFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function flushItemChanges() {
+  function scheduleChangeFlush() {
+    if (itemFlushTimer === null) {
+      itemFlushTimer = setTimeout(flushAllChanges, 50);
+    }
+  }
+
+  function flushAllChanges() {
     itemFlushTimer = null;
     if (pendingItemChanges.size === 0) return;
     const batch = new Map(pendingItemChanges);
@@ -879,7 +894,13 @@ if (inboxRef) {
 
   flushPendingItemChanges = () => {
     if (itemFlushTimer !== null) clearTimeout(itemFlushTimer);
-    flushItemChanges();
+    flushAllChanges();
+  };
+
+  clearPendingChanges = () => {
+    if (itemFlushTimer !== null) clearTimeout(itemFlushTimer);
+    itemFlushTimer = null;
+    pendingItemChanges.clear();
   };
 
   function queueItemChange(
@@ -888,9 +909,7 @@ if (inboxRef) {
     origin: string | undefined,
   ) {
     pendingItemChanges.set(key, { value, origin });
-    if (itemFlushTimer === null) {
-      itemFlushTimer = setTimeout(flushItemChanges, 50);
-    }
+    scheduleChangeFlush();
   }
 
   inboxRef.onChange((rawEvent: unknown) => {
@@ -912,13 +931,11 @@ if (inboxRef) {
       if (value && typeof value === 'object' && 'id' in value) {
         const col = value as Collection;
         // Normalize itemIds — may be missing if written by another client
-        collections.update((current) => ({
-          ...current,
-          [key]: {
-            ...col,
-            itemIds: Array.isArray(col.itemIds) ? col.itemIds : [],
-          },
-        }));
+        const normalized: Collection = {
+          ...col,
+          itemIds: Array.isArray(col.itemIds) ? col.itemIds : [],
+        };
+        collections.update((current) => ({ ...current, [key]: normalized }));
       } else if (!value) {
         collections.update((current) => {
           const next = { ...current };
@@ -931,15 +948,13 @@ if (inboxRef) {
       if (value && typeof value === 'object' && 'id' in value) {
         const grp = value as CollectionGroup;
         // Normalize collectionIds — may be missing if written by another client
-        groups.update((current) => ({
-          ...current,
-          [key]: {
-            ...grp,
-            collectionIds: Array.isArray(grp.collectionIds)
-              ? grp.collectionIds
-              : [],
-          },
-        }));
+        const normalized: CollectionGroup = {
+          ...grp,
+          collectionIds: Array.isArray(grp.collectionIds)
+            ? grp.collectionIds
+            : [],
+        };
+        groups.update((current) => ({ ...current, [key]: normalized }));
       } else if (!value) {
         groups.update((current) => {
           const next = { ...current };
@@ -952,12 +967,13 @@ if (inboxRef) {
       if (value && typeof value === 'object' && 'id' in value) {
         const set = value as ColumnSet;
         if (key !== set.id) return;
+        const normalized: ColumnSet = {
+          ...set,
+          columns: Array.isArray(set.columns) ? set.columns : [],
+        };
         storedColumnSets.update((current) => ({
           ...current,
-          [key]: {
-            ...set,
-            columns: Array.isArray(set.columns) ? set.columns : [],
-          },
+          [key]: normalized,
         }));
       } else if (!value) {
         storedColumnSets.update((current) => {
@@ -1061,17 +1077,37 @@ function sortWithConfiguredOrder<T extends { id: string }>(
 //   - todo without collectionId: item is unfiled and appears on the Todos page.
 // There is no automatic collection/group bucket for unfiled items.
 
+/**
+ * Single-pass partition of `items` shared by `sortedItems`, `archivedItems`,
+ * `todoItems`, and `allTodos` so each `items` emission only walks
+ * `Object.values($items)` once instead of four separate times.
+ */
+const partitionedItems = derived(items, ($items) => {
+  const inboxActive: InboxItem[] = [];
+  const inboxArchived: InboxItem[] = [];
+  const todos: InboxItem[] = [];
+  const unfiledActiveTodos: InboxItem[] = [];
+  for (const item of Object.values($items)) {
+    if (item.isTodo || item.type === 'todo') {
+      todos.push(item);
+      if (!item.collectionId && !item.archived) {
+        unfiledActiveTodos.push(item);
+      }
+    } else if (!item.collectionId) {
+      if (item.archived) inboxArchived.push(item);
+      else inboxActive.push(item);
+    }
+  }
+  return { inboxActive, inboxArchived, todos, unfiledActiveTodos };
+});
+
 /** Inbox reference items: non-todos with no collectionId. */
-export const sortedItems = derived(items, ($items) => {
+export const sortedItems = derived(partitionedItems, ({ inboxActive }) => {
   return pinItemsFirst(
-    Object.values($items)
-      .filter(
-        (i) => !i.isTodo && i.type !== 'todo' && !i.collectionId && !i.archived,
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
+    [...inboxActive].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    ),
   );
 });
 
@@ -1080,16 +1116,12 @@ export const sortedItems = derived(items, ($items) => {
  * complete, the calendar owns them. Shown in the Inbox's collapsed archived
  * section (newest archive first); removing the calendar entry un-archives.
  */
-export const archivedItems = derived(items, ($items) => {
-  return Object.values($items)
-    .filter(
-      (i) => !i.isTodo && i.type !== 'todo' && !i.collectionId && !!i.archived,
-    )
-    .sort(
-      (a, b) =>
-        new Date(b.archivedAt ?? b.createdAt).getTime() -
-        new Date(a.archivedAt ?? a.createdAt).getTime(),
-    );
+export const archivedItems = derived(partitionedItems, ({ inboxArchived }) => {
+  return [...inboxArchived].sort(
+    (a, b) =>
+      new Date(b.archivedAt ?? b.createdAt).getTime() -
+      new Date(a.archivedAt ?? a.createdAt).getTime(),
+  );
 });
 
 /**
@@ -1105,17 +1137,19 @@ export const archivedItems = derived(items, ($items) => {
  * (CollectionItemPicker, test suite) that use this store for unfiled todos.
  */
 export const todoItems = derived(
-  [items, appConfig, todayStart],
-  ([$items, $config, $todayStart]) => {
-    const all = Object.values($items).filter(
-      (i) => (i.isTodo || i.type === 'todo') && !i.collectionId && !i.archived,
-    );
-    const completed = all.filter((i) => i.completed);
+  [partitionedItems, appConfig, todayStart],
+  ([{ unfiledActiveTodos }, $config, $todayStart]) => {
+    const openRaw: InboxItem[] = [];
+    const completed: InboxItem[] = [];
+    for (const item of unfiledActiveTodos) {
+      if (item.completed) completed.push(item);
+      else openRaw.push(item);
+    }
 
     const open = pinDueTodos(
       pinItemsFirst(
         sortWithConfiguredOrder(
-          all.filter((i) => !i.completed),
+          openRaw,
           $config.todosGlobalOrder,
           (a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -1169,7 +1203,8 @@ export const collectionItems = derived(
 
 /** Incremented on full blob URL revocation (e.g. disconnect) to invalidate in-flight loads. */
 let blobLoadGeneration = 0;
-const pendingBlobLoads = new Map<string, number>();
+const pendingBlobLoads = new Map<string, { gen: number; token: number }>();
+let nextBlobAttemptToken = 0;
 
 /**
  * Cap on how many blob URLs stay alive at once. Each entry pins the file's
@@ -1213,63 +1248,86 @@ function dropBlobLru(filePath: string) {
 }
 /** Paths for which we have explicitly revoked (via deleteItem) so in-flight loads don't re-insert. */
 const revokedBlobPaths = new Set<string>();
+/**
+ * File paths whose raw bytes were written locally in this session (via
+ * `writeItem`). Their local RS cache entry was never run through the sync
+ * layer's corrupting UTF-8 decode, so reading them from cache first is both
+ * faithful and avoids redundant remote downloads.
+ */
+const locallyWrittenFiles = new Set<string>();
+
+async function readCachedBlobUrl(
+  filePath: string,
+  mimeType: string | undefined,
+  cachedOnly: boolean,
+): Promise<string | null> {
+  const inbox = getInbox();
+  if (!inbox) return null;
+  try {
+    const cached = cachedOnly
+      ? await inbox.getFile(filePath, true)
+      : await inbox.getFile(filePath);
+    if (cached?.data) {
+      // Prefer the caller's mimeType, and strip any `; charset=...` suffix
+      // from the cached type — files pulled from the remote by the sync
+      // layer can carry 5apps' `; charset=binary` echo, which Chrome
+      // refuses to render as an <img> blob.
+      const cleanType =
+        mimeType?.trim() || (cached.mimeType || '').split(';')[0].trim() || '';
+      const blob = new Blob([cached.data], { type: cleanType });
+      return URL.createObjectURL(blob);
+    }
+  } catch {
+    // No cached copy either — give up (returns null → placeholder).
+  }
+  return null;
+}
 
 /**
  * Resolve a file's bytes to a blob URL from the best available source.
  *
- * When connected we fetch from the remote over authenticated HTTP. Otherwise —
- * or when the remote 404s because the file was captured offline and hasn't
- * synced yet — we read it from the local remoteStorage cache, where `store()`
- * writes the bytes regardless of connection state. Without this fallback, files
- * captured while disconnected vanish on reload even though their bytes (and
- * metadata) are sitting in the cache.
+ * Files written locally in this session are served straight from the local
+ * cache (0 network bytes, faithful raw ArrayBuffer). Otherwise, when connected
+ * and online/reachable, we fetch from the remote over authenticated HTTP with
+ * a bounded timeout, falling back to local cache with `cachedOnly` so lie-fi
+ * never stalls queueing an unreachable remote GET.
  */
 async function resolveFileBlobUrl(
   filePath: string,
   mimeType?: string,
-): Promise<string | null> {
-  // Network first when connected. We deliberately do NOT read remoteStorage's
-  // local cache before the remote for binaries: remotestorage.js's sync layer
-  // corrupts a *remotely-fetched* binary body by running it through a
-  // non-fatal UTF-8 decode, so bytes like 0x89 (a PNG's first byte) come back
-  // as U+FFFD (0xFD) with the length shifted. The loss is not recoverable
-  // (`recoverLegacyBinaryStringEncoding` only reverses the lossless legacy
-  // shapes), so a device that never *wrote* the file itself — i.e. any device
-  // other than the one that captured it — would render a broken image from
-  // cache. `fetchFileWithAuth` reads the raw response bytes and is always
-  // faithful. The extra fetch is deduped within a session by the in-memory
-  // `blobUrls` LRU cache, so a given path is only fetched once per session.
-  if (get(connected)) {
+): Promise<{ url: string | null; attemptedRemote: boolean }> {
+  const isLocallyWritten = locallyWrittenFiles.has(filePath);
+  if (isLocallyWritten) {
+    const localUrl = await readCachedBlobUrl(filePath, mimeType, true);
+    if (localUrl) return { url: localUrl, attemptedRemote: false };
+  }
+
+  // Network first when connected, reachable, and online. We deliberately do
+  // NOT read remoteStorage's local cache before the remote for remotely-synced
+  // binaries: remotestorage.js's sync layer corrupts a *remotely-fetched*
+  // binary body by running it through a non-fatal UTF-8 decode, so bytes like
+  // 0x89 (a PNG's first byte) come back as U+FFFD (0xFD) with the length
+  // shifted. `fetchFileWithAuth` reads raw response bytes with a bounded
+  // timeout and is always faithful.
+  const isConnected = get(connected);
+  const canFetchRemote =
+    isConnected &&
+    get(storageReachable) &&
+    get(browserOnline) &&
+    getNetworkQuality() !== 'offline';
+  if (canFetchRemote) {
     const url = await fetchFileBlobUrl(filePath, mimeType);
-    if (url) return url;
+    if (url) return { url, attemptedRemote: true };
   }
-  // Offline, or the remote 404'd because the file was captured on this device
-  // and hasn't synced yet: read the local cache, where `store()` writes the
-  // bytes regardless of connection state. This copy is faithful because *we*
-  // wrote the raw ArrayBuffer into it — it never went through the sync layer's
-  // corrupting decode. Without this fallback, offline-captured files would
-  // vanish on reload even though their bytes are sitting in the cache.
-  const inbox = getInbox();
-  if (inbox) {
-    try {
-      const cached = await inbox.getFile(filePath);
-      if (cached?.data) {
-        // Prefer the caller's mimeType, and strip any `; charset=...` suffix
-        // from the cached type — files pulled from the remote by the sync
-        // layer can carry 5apps' `; charset=binary` echo, which Chrome
-        // refuses to render as an <img> blob.
-        const cleanType =
-          mimeType?.trim() ||
-          (cached.mimeType || '').split(';')[0].trim() ||
-          '';
-        const blob = new Blob([cached.data], { type: cleanType });
-        return URL.createObjectURL(blob);
-      }
-    } catch {
-      // No cached copy either — give up (returns null → placeholder).
-    }
-  }
-  return null;
+
+  // Already checked local cache above for locallyWrittenFiles.
+  if (isLocallyWritten) return { url: null, attemptedRemote: canFetchRemote };
+
+  // Offline, unreachable, or remote 404/timeout: read the local cache.
+  // When connected, pass `cachedOnly = true` so lie-fi never stalls queueing
+  // another unreachable remote GET through remotestorage.js.
+  const url = await readCachedBlobUrl(filePath, mimeType, isConnected);
+  return { url, attemptedRemote: canFetchRemote };
 }
 
 /**
@@ -1344,43 +1402,90 @@ export async function storeArticleText(
  * full revocation), the generation is bumped so stale promises cannot
  * re-populate blobUrls with URLs created after cleanup.
  */
+/**
+ * Paths whose authenticated fetch was skipped while offline or unreachable.
+ * Retried automatically once browser and storage reachability return so
+ * visible media cards do not stay blank after a temporary outage.
+ */
+const deferredOnlineBlobLoads = new Map<string, string | undefined>();
+
+function retryDeferredBlobLoads(): void {
+  if (
+    !get(connected) ||
+    !get(browserOnline) ||
+    !get(storageReachable) ||
+    deferredOnlineBlobLoads.size === 0
+  ) {
+    return;
+  }
+  const entries = [...deferredOnlineBlobLoads.entries()];
+  deferredOnlineBlobLoads.clear();
+  for (const [path, mimeType] of entries) {
+    clearBlobLoadFailed(path);
+    loadFileBlobUrl(path, mimeType);
+  }
+}
+
 export function loadFileBlobUrl(filePath: string, mimeType?: string): void {
   if (!filePath) return;
   // A new explicit load attempt clears any prior delete tombstone for this path.
   revokedBlobPaths.delete(filePath);
   if (get(blobUrls)[filePath] || pendingBlobLoads.has(filePath)) return;
   const gen = blobLoadGeneration;
-  pendingBlobLoads.set(filePath, gen);
+  const token = ++nextBlobAttemptToken;
+  pendingBlobLoads.set(filePath, { gen, token });
   resolveFileBlobUrl(filePath, mimeType)
-    .then((url) => {
-      if (!url) {
-        // A null result while connected is a genuine failure (remote 404 or
-        // fetch error, and no local copy) — record it so grid cards can fall
-        // back from a missing thumbnail to the full image. While offline it
-        // just means "not available yet"; the `$connected` re-run retries.
-        if (get(connected)) markBlobLoadFailed(filePath);
-        return;
-      }
-      clearBlobLoadFailed(filePath);
-      // Ignore (and revoke) results that are stale due to disconnect, delete, etc.
+    .then(({ url, attemptedRemote }) => {
+      const active = pendingBlobLoads.get(filePath);
       if (
-        pendingBlobLoads.get(filePath) !== gen ||
+        !active ||
+        active.gen !== gen ||
+        active.token !== token ||
         revokedBlobPaths.has(filePath)
       ) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // ignore
+        if (url) {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {
+            // ignore
+          }
         }
         return;
       }
+      if (!url) {
+        // If the remote fetch was skipped because we were offline/unreachable,
+        // either retry immediately (if reachability recovered while the cache
+        // lookup was pending) or queue for retry when reachability returns.
+        if (get(connected) && !attemptedRemote) {
+          // Retire the pending token before queueing or retrying so a
+          // concurrent reachability recovery cannot collide with this attempt.
+          pendingBlobLoads.delete(filePath);
+          if (
+            get(browserOnline) &&
+            get(storageReachable) &&
+            getNetworkQuality() !== 'offline'
+          ) {
+            loadFileBlobUrl(filePath, mimeType);
+          } else {
+            deferredOnlineBlobLoads.set(filePath, mimeType);
+          }
+          return;
+        }
+        // A null result after an attempted remote fetch is a genuine failure
+        // (remote 404 or fetch error, and no local copy) — record it so grid
+        // cards can fall back from a missing thumbnail to the full image.
+        if (get(connected)) markBlobLoadFailed(filePath);
+        return;
+      }
+      deferredOnlineBlobLoads.delete(filePath);
+      clearBlobLoadFailed(filePath);
       const old = get(blobUrls)[filePath];
       if (old) URL.revokeObjectURL(old);
       blobUrls.update((current) => ({ ...current, [filePath]: url }));
       touchBlobLru(filePath);
     })
     .finally(() => {
-      if (pendingBlobLoads.get(filePath) === gen) {
+      if (pendingBlobLoads.get(filePath)?.token === token) {
         pendingBlobLoads.delete(filePath);
       }
     });
@@ -1446,19 +1551,39 @@ async function writeItem(
   const cleanItem = cleanForStorage(item);
   await inbox.store(cleanItem, fileData, thumbData);
   if (fileData && 'filePath' in item && item.filePath && 'mimeType' in item) {
+    const filePath = item.filePath as string;
+    locallyWrittenFiles.add(filePath);
+    const existingUrl = get(blobUrls)[filePath];
+    if (existingUrl) {
+      try {
+        URL.revokeObjectURL(existingUrl);
+      } catch {
+        // ignore revoke errors
+      }
+    }
     const blob = new Blob([fileData], {
       type: (item as { mimeType?: string }).mimeType,
     });
     const url = URL.createObjectURL(blob);
     blobUrls.update((current) => ({
       ...current,
-      [item.filePath as string]: url,
+      [filePath]: url,
     }));
-    touchBlobLru(item.filePath as string);
+    touchBlobLru(filePath);
   }
   // Register the freshly generated thumbnail too, so the grid card shows it
   // immediately without a round trip through the loader.
   if (thumbData && 'thumbPath' in item && item.thumbPath) {
+    const thumbPath = item.thumbPath as string;
+    locallyWrittenFiles.add(thumbPath);
+    const existingThumbUrl = get(blobUrls)[thumbPath];
+    if (existingThumbUrl) {
+      try {
+        URL.revokeObjectURL(existingThumbUrl);
+      } catch {
+        // ignore revoke errors
+      }
+    }
     const url = URL.createObjectURL(
       new Blob([thumbData], {
         type: (item as { thumbMimeType?: string }).thumbMimeType,
@@ -1466,9 +1591,9 @@ async function writeItem(
     );
     blobUrls.update((current) => ({
       ...current,
-      [item.thumbPath as string]: url,
+      [thumbPath]: url,
     }));
-    touchBlobLru(item.thumbPath as string);
+    touchBlobLru(thumbPath);
   }
   rawItems.update((current) => ({
     ...current,
@@ -1703,6 +1828,8 @@ function releaseBlobPath(path: string) {
     });
   }
   dropBlobLru(path);
+  locallyWrittenFiles.delete(path);
+  deferredOnlineBlobLoads.delete(path);
   // Drop any in-flight load for this specific file (no global gen bump needed).
   pendingBlobLoads.delete(path);
   // Mark as revoked so a concurrent in-flight load for this exact path is
@@ -2152,21 +2279,40 @@ export const archivedCollections = derived(
 );
 
 export const groupCollections = derived(
-  [collections, groups, appConfig],
+  [collections, groups],
   ([$collections, $groups]) => {
+    const byGroup = new Map<string, Collection[]>();
+    for (const col of Object.values($collections)) {
+      if (!col.groupId || col.archived) continue;
+      let list = byGroup.get(col.groupId);
+      if (!list) {
+        list = [];
+        byGroup.set(col.groupId, list);
+      }
+      list.push(col);
+    }
+
     const result: Record<string, Collection[]> = {};
     for (const [gid, group] of Object.entries($groups)) {
-      const orderedIds = group.collectionIds.filter((cid) => {
-        const col = $collections[cid];
-        return col !== undefined && col.groupId === gid && !col.archived;
-      });
-      const orderedSet = new Set(orderedIds);
+      const orderedSet = new Set<string>();
+      const cols: Collection[] = [];
       // Start with ordered collections whose groupId matches
-      const cols: Collection[] = orderedIds.map((cid) => $collections[cid]);
+      for (const cid of group.collectionIds) {
+        const col = $collections[cid];
+        if (col !== undefined && col.groupId === gid && !col.archived) {
+          if (!orderedSet.has(cid)) {
+            orderedSet.add(cid);
+            cols.push(col);
+          }
+        }
+      }
       // Append any collections whose groupId points here but missing from collectionIds
-      for (const col of Object.values($collections)) {
-        if (col.groupId === gid && !col.archived && !orderedSet.has(col.id)) {
-          cols.push(col);
+      const groupCols = byGroup.get(gid);
+      if (groupCols) {
+        for (const col of groupCols) {
+          if (!orderedSet.has(col.id)) {
+            cols.push(col);
+          }
         }
       }
       result[gid] = cols;
@@ -2907,9 +3053,7 @@ export async function soloCollectionFilter(
  * Every item that represents a todo. Todos without `collectionId` are unfiled
  * and remain valid todos; they are not routed through a collection/group.
  */
-export const allTodos = derived(items, ($items) => {
-  return Object.values($items).filter((i) => i.isTodo || i.type === 'todo');
-});
+export const allTodos = derived(partitionedItems, ({ todos }) => todos);
 
 /** Convenience: open todos across all collections, for badges/counts.
  *  Excludes todos moved to a calendar — the calendar owns those. */

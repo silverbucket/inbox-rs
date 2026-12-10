@@ -27,6 +27,20 @@
   } = $props();
 
   let panelEl = $state<HTMLElement>();
+  let isTouchDevice = $state(
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false),
+  );
+  $effect(() => {
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    if (!mql) return;
+    isTouchDevice = mql.matches;
+    const handler = (e: MediaQueryListEvent) => {
+      isTouchDevice = e.matches;
+    };
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  });
+
   const group = $derived($groups[groupId]);
   // Same membership rule as the rest of the app: ordered ids first, then
   // any collection whose groupId points here but is missing from them.
@@ -75,7 +89,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="overlay" transition:fade|global={{ duration: 140 }} onclick={onexit}>
+<div class="overlay" transition:fade|global={{ duration: isTouchDevice ? 0 : 140 }} onclick={onexit}>
   <div
     class="panel"
     role="dialog"
@@ -302,6 +316,14 @@
 
     .panel {
       border-radius: 0;
+    }
+  }
+
+  @media (pointer: coarse), (max-width: 768px), (prefers-reduced-motion: reduce) {
+    .overlay {
+      background: color-mix(in srgb, var(--overlay) 70%, rgba(0, 0, 0, 0.85));
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
   }
 </style>

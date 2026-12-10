@@ -31,8 +31,12 @@ import {
   noteTitleFromBody,
 } from '@inbox-rs/rs-module';
 import { type BuildItemResult, getFileExtension } from './add-entry-modal';
-import { isCalendarFile, parseIcs } from './ics';
 import { generateThumbnail, THUMB_MIME_TYPE } from './thumbnail';
+
+/** Lightweight check kept inline so `./ics` (and its timezone tables) stays lazy. */
+function isCalendarFile(file: File): boolean {
+  return file.type === 'text/calendar' || /\.ics$/i.test(file.name);
+}
 
 export interface BuildContext {
   id: string;
@@ -366,7 +370,11 @@ export async function buildDocumentItem(
   // the card and it can go straight to a calendar. Unparseable files still
   // store as documents.
   if (data.file && !ctx.editItem && isCalendarFile(data.file)) {
-    const parsed = parseIcs(await data.file.text());
+    const [{ parseIcs }, text] = await Promise.all([
+      import('./ics'),
+      data.file.text(),
+    ]);
+    const parsed = parseIcs(text);
     if (parsed) {
       const note = buildNoteItem(ctx, {
         title: data.title || parsed.title,

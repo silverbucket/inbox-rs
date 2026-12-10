@@ -6,7 +6,11 @@
   import type { InboxItem } from '@inbox-rs/rs-module';
   import { itemLinkTitle, matchItemLinkTrigger } from '../lib/item-links';
   import { kindOf } from '../lib/kinds';
-  import { createMarkdownEditorExtensions } from '../lib/markdown-editor';
+  import {
+    createMarkdownEditorExtensions,
+    onEditorLanguageLoaded,
+    refreshCodeBlockDecorations,
+  } from '../lib/markdown-editor';
   import { isTodoLike, parseQuery, searchItemsWithTerms } from '../lib/search';
   import { collections, items } from '../lib/stores';
 
@@ -143,6 +147,7 @@
   // avoids the non-null assertion hack).
   let editorElement = $state<HTMLDivElement>();
   let editor: Editor | null = null;
+  let stopLanguageListener: (() => void) | null = null;
 
   onMount(() => {
     if (!editorElement) return;
@@ -173,9 +178,14 @@
         handleKeyDown: (_view, event) => handlePickerKey(event),
       },
     });
+    stopLanguageListener = onEditorLanguageLoaded((lang) => {
+      if (editor) refreshCodeBlockDecorations(editor, lang);
+    });
   });
 
   onDestroy(() => {
+    stopLanguageListener?.();
+    stopLanguageListener = null;
     editor?.destroy();
   });
 

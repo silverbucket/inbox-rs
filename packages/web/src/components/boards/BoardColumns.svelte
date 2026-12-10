@@ -235,6 +235,28 @@
   // ── Phones: one column at a time, with a strip to jump between them ──
   let boardEl = $state<HTMLElement>();
   let activeColumn = $state<string>(BOARD_UNSORTED);
+  let isTouchDevice = $state(
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches ?? false),
+  );
+  let scrollRaf: number | null = null;
+
+  $effect(() => {
+    const mql = window.matchMedia?.('(pointer: coarse)');
+    if (!mql) return;
+    isTouchDevice = mql.matches;
+    const handler = (e: MediaQueryListEvent) => {
+      isTouchDevice = e.matches;
+    };
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  });
+
+  $effect(() => () => {
+    if (scrollRaf !== null) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = null;
+    }
+  });
 
   function jumpTo(columnId: string) {
     const el = boardEl?.querySelector<HTMLElement>(`[data-column="${CSS.escape(columnId)}"]`);
@@ -243,9 +265,8 @@
     activeColumn = columnId;
   }
 
-  function onBoardScroll() {
+  function updateActiveColumn() {
     if (!boardEl) return;
-    menuFor = null;
     const left = boardEl.getBoundingClientRect().left;
     let best = activeColumn;
     let bestDistance = Number.POSITIVE_INFINITY;
@@ -256,7 +277,17 @@
         best = el.dataset.column ?? best;
       }
     }
-    activeColumn = best;
+    if (best !== activeColumn) activeColumn = best;
+  }
+
+  function onBoardScroll() {
+    if (!boardEl) return;
+    if (menuFor !== null) menuFor = null;
+    if (scrollRaf !== null) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      updateActiveColumn();
+    });
   }
 
   const isTodo = (i: InboxItem) => !!i.isTodo || i.type === 'todo';
@@ -508,8 +539,8 @@
             class:dragging={dragId === item.id}
             class:completed={isTodo(item) && item.completed}
             class:locked
-            draggable={!locked}
-            ondragstart={(e) => (locked ? e.preventDefault() : onDragStart(e, item))}
+            draggable={!locked && !isTouchDevice}
+            ondragstart={(e) => (locked || isTouchDevice ? e.preventDefault() : onDragStart(e, item))}
             ondragend={() => {
               dragId = null;
               overColumn = null;
@@ -1111,6 +1142,14 @@
     border-radius: var(--radius-sm);
     background: var(--surface);
     cursor: grab;
+  }
+
+  @media (pointer: coarse) {
+    .card {
+      box-shadow: none;
+      transition: none;
+      contain: layout style;
+    }
   }
 
   .card:hover {

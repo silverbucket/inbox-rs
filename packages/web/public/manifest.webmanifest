@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Inbox RS",
   "short_name": "Inbox RS",
   "description": "One inbox for links, notes, images, audio, documents, and email — capture from anywhere, file it, schedule it. Backed by remoteStorage: your data on storage you own.",

@@ -40,6 +40,7 @@
       class="view-image"
       src={imageSrc}
       alt=""
+      decoding="async"
       onerror={() => (failedImageSrc = imageSrc)}
     />
   </div>

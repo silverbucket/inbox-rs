@@ -292,6 +292,57 @@ describe('saved article text', () => {
   it('searches without article text exactly as before', () => {
     expect(searchItemsWithTerms(items, ['ferry'])).toEqual([]);
   });
+
+  it('produces identical scores and inArticle flags across card+article combinations', () => {
+    const cases: Array<readonly string[]> = [
+      ['slow'],
+      ['ferry'],
+      ['skipper'],
+      ['slow', 'seven'],
+      ['slow', 'across'],
+      ['slow', 'skipper'],
+      ['ferry', 'skipper', 'missing'],
+    ];
+    for (const terms of cases) {
+      const results = searchItemsWithTerms(items, terms, {}, articles);
+      for (const result of results) {
+        const fields = searchFields(
+          result.item,
+          undefined,
+          articles[result.item.id],
+        );
+        const expectedScore = scoreFields(fields, terms);
+        const expectedInArticle =
+          !!fields.article &&
+          scoreFields({ ...fields, article: undefined }, terms) === 0;
+        expect(result.score).toBe(expectedScore);
+        expect(!!result.inArticle).toBe(expectedInArticle);
+      }
+    }
+  });
+
+  it('refreshes cached card fields when a collection is renamed', () => {
+    const filed = [note('f', 'Untitled', '', { collectionId: 'c1' })];
+    const colA: Record<string, Collection> = {
+      c1: {
+        id: 'c1',
+        name: 'Alpha',
+        itemIds: ['f'],
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    const colB: Record<string, Collection> = {
+      c1: {
+        id: 'c1',
+        name: 'Beta',
+        itemIds: ['f'],
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    expect(searchItems(filed, 'alpha', colA)).toHaveLength(1);
+    expect(searchItems(filed, 'alpha', colB)).toHaveLength(0);
+    expect(searchItems(filed, 'beta', colB)).toHaveLength(1);
+  });
 });
 
 describe('isTodoLike', () => {

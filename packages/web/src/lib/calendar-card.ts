@@ -4,12 +4,73 @@
  * Svelte re-derives when any of them change.
  */
 import type { Collection, InboxItem } from '@inbox-rs/rs-module';
+import { writable } from 'svelte/store';
 import {
   type CalendarAccount,
   type CalendarChoice,
   entryInCalendar,
 } from './calendar-accounts';
-import { entryKindFor } from './calendar-sync';
+
+// Kept from the task-only sync, so its baselines and tokens carry over.
+export const CALENDAR_SYNC_STATE_KEY = 'inbox-rs:task-sync';
+
+export interface CalendarStatus {
+  syncing?: boolean;
+  lastSync?: string;
+  error?: string;
+}
+
+function initialCalendarStatus(): Record<string, CalendarStatus> {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(CALENDAR_SYNC_STATE_KEY) ?? '{}',
+    );
+    if (!parsed || typeof parsed !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(
+        parsed as Record<string, { lastSync?: string; error?: string }>,
+      ).map(([id, cal]) => [id, { lastSync: cal.lastSync, error: cal.error }]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Per calendar href: when it last synced and the last error, if any. */
+export const calendarSyncStatus = writable<Record<string, CalendarStatus>>(
+  initialCalendarStatus(),
+);
+
+/** Per card id: why its entry couldn't be created, moved or saved. */
+export const cardSyncErrors = writable<Record<string, string>>({});
+
+export function windowStart(now = new Date()): Date {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+/** The entry kind a card would get on a calendar, or null when it can't. */
+export function entryKindFor(
+  item: InboxItem,
+  components: Array<'event' | 'task'>,
+  now = new Date(),
+): 'event' | 'task' | null {
+  if (item.archived) return null;
+  if (item.type === 'todo' || item.isTodo) {
+    if (item.completed) return null;
+    return components.includes('task') ? 'task' : null;
+  }
+  if (!item.startsAt) return null;
+  const kind = item.scheduleKind ?? 'event';
+  if (!components.includes(kind)) return null;
+  if (kind === 'event') {
+    const end = new Date(item.endsAt ?? item.startsAt);
+    if (item.allDay) end.setHours(23, 59, 59, 999);
+    if (end < windowStart(now)) return null; // history stays off calendars
+  }
+  return kind;
+}
 
 export type CardCalendarMode = 'sync' | 'once' | 'pending';
 

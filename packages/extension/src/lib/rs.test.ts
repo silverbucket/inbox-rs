@@ -257,6 +257,7 @@ describe('connectViaOAuth (chrome/firefox)', () => {
 
       expect(mockFetch).toHaveBeenCalledWith(
         'https://example.com/.well-known/webfinger?resource=acct:alice%40example.com',
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     });
 

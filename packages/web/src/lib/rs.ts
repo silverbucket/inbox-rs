@@ -4,6 +4,11 @@ import InboxModule, {
 } from '@inbox-rs/rs-module';
 import SharesModule from 'remotestorage-module-shares';
 import RemoteStorage from 'remotestoragejs';
+import {
+  adaptiveTimeoutMs,
+  fetchWithTimeout,
+  readArrayBufferWithProgress,
+} from './network';
 import { beginOAuthAuthorization, guardOAuthCallback } from './oauth-state';
 import { serializeCacheWrites } from './rs-write-lock';
 
@@ -120,17 +125,23 @@ export async function fetchFileWithAuth(
     // space, '#', '?', or non-ASCII would otherwise fail silently (null).
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
     const url = `${href}/inbox/${encodedPath}`;
-    const resp = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok) return null;
-    const serverType = resp.headers.get('Content-Type') ?? '';
-    const cleanType =
-      expectedMimeType?.trim() ||
-      serverType.split(';')[0].trim() ||
-      'application/octet-stream';
-    const buffer = recoverLegacyBinaryStringEncoding(await resp.arrayBuffer());
-    return URL.createObjectURL(new Blob([buffer], { type: cleanType }));
+    return await fetchWithTimeout(
+      url,
+      { headers: { Authorization: `Bearer ${token}` } },
+      adaptiveTimeoutMs(15_000, 8_000),
+      async (resp, touch) => {
+        if (!resp.ok) return null;
+        const serverType = resp.headers.get('Content-Type') ?? '';
+        const cleanType =
+          expectedMimeType?.trim() ||
+          serverType.split(';')[0].trim() ||
+          'application/octet-stream';
+        const buffer = recoverLegacyBinaryStringEncoding(
+          await readArrayBufferWithProgress(resp, touch),
+        );
+        return URL.createObjectURL(new Blob([buffer], { type: cleanType }));
+      },
+    );
   } catch {
     return null;
   }
@@ -146,11 +157,17 @@ export async function fetchFileText(path: string): Promise<string | null> {
   if (!remote?.href || !remote?.token) return null;
   try {
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    const resp = await fetch(`${remote.href}/inbox/${encodedPath}`, {
-      headers: { Authorization: `Bearer ${remote.token}` },
-    });
-    if (!resp.ok) return null;
-    return new TextDecoder('utf-8').decode(await resp.arrayBuffer());
+    return await fetchWithTimeout(
+      `${remote.href}/inbox/${encodedPath}`,
+      { headers: { Authorization: `Bearer ${remote.token}` } },
+      adaptiveTimeoutMs(15_000, 8_000),
+      async (resp, touch) => {
+        if (!resp.ok) return null;
+        return new TextDecoder('utf-8').decode(
+          await readArrayBufferWithProgress(resp, touch),
+        );
+      },
+    );
   } catch {
     return null;
   }

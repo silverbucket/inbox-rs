@@ -72,16 +72,17 @@ interface SearchFields {
   article?: string;
 }
 
-/**
- * The text a search runs against, per item. Optional fields are folded in
- * when present; the owning collection's name is included so `in: reading`
- * style recall works without dedicated syntax.
- */
-export function searchFields(
+type CardSearchFields = Omit<SearchFields, 'article'>;
+
+const cardFieldsCache = new WeakMap<
+  InboxItem,
+  { colName: string | undefined; fields: CardSearchFields }
+>();
+
+function buildCardFields(
   item: InboxItem,
   collection?: Collection,
-  article?: string,
-): SearchFields {
+): CardSearchFields {
   // The union's optional fields differ per variant; a loose record keeps the
   // lookups readable without a per-type switch.
   const r = item as unknown as Record<string, unknown>;
@@ -105,6 +106,33 @@ export function searchFields(
     title: normalize(item.title ?? ''),
     text: text.map(normalize),
     url: url.map(normalize),
+  };
+}
+
+function cachedCardFields(
+  item: InboxItem,
+  collection?: Collection,
+): CardSearchFields {
+  const colName = collection?.name;
+  const cached = cardFieldsCache.get(item);
+  if (cached && cached.colName === colName) return cached.fields;
+  const fields = buildCardFields(item, collection);
+  cardFieldsCache.set(item, { colName, fields });
+  return fields;
+}
+
+/**
+ * The text a search runs against, per item. Optional fields are folded in
+ * when present; the owning collection's name is included so `in: reading`
+ * style recall works without dedicated syntax.
+ */
+export function searchFields(
+  item: InboxItem,
+  collection?: Collection,
+  article?: string,
+): SearchFields {
+  return {
+    ...buildCardFields(item, collection),
     article,
   };
 }
@@ -143,6 +171,41 @@ export function scoreFields(
 }
 
 /**
+ * Single-pass scoring over card fields with article fallback.
+ * Because `ARTICLE_WEIGHT === URL_WEIGHT === 1`, a term that matches any card
+ * field already scores >= `ARTICLE_WEIGHT` and never needs to scan the saved
+ * article. Only terms that miss the card check `article`, which simultaneously
+ * tells us whether the match relied on the article (`inArticle`).
+ */
+function scoreItem(
+  fields: CardSearchFields,
+  terms: readonly string[],
+  article?: string,
+): { score: number; inArticle: boolean } | null {
+  let total = 0;
+  let inArticle = false;
+  for (const term of terms) {
+    let best = titleScore(fields.title, term);
+    if (best < TITLE_WEIGHT && fields.text.some((t) => t.includes(term))) {
+      best = Math.max(best, TEXT_WEIGHT);
+    }
+    if (best < URL_WEIGHT && fields.url.some((u) => u.includes(term))) {
+      best = URL_WEIGHT;
+    }
+    if (best === 0) {
+      if (article?.includes(term)) {
+        best = ARTICLE_WEIGHT;
+        inArticle = true;
+      } else {
+        return null;
+      }
+    }
+    total += best;
+  }
+  return { score: total, inArticle };
+}
+
+/**
  * Run a query over `items`. Results are sorted best-first; ties fall back to
  * newest-first so a broad query still reads like the inbox. An empty (or
  * whitespace-only) query yields no results rather than everything — the
@@ -170,27 +233,24 @@ export function searchItemsWithTerms(
 ): SearchResult[] {
   if (terms.length === 0) return [];
 
-  const results: SearchResult[] = [];
+  const scored: Array<{ result: SearchResult; createdAtMs: number }> = [];
   for (const item of items) {
     const collection = item.collectionId
       ? collections[item.collectionId]
       : undefined;
-    const fields = searchFields(item, collection, articles[item.id]);
-    const score = scoreFields(fields, terms);
-    if (score === 0) continue;
-    const inArticle =
-      !!fields.article &&
-      scoreFields({ ...fields, article: undefined }, terms) === 0;
-    results.push(inArticle ? { item, score, inArticle } : { item, score });
+    const fields = cachedCardFields(item, collection);
+    const hit = scoreItem(fields, terms, articles[item.id]);
+    if (!hit) continue;
+    const result: SearchResult = hit.inArticle
+      ? { item, score: hit.score, inArticle: true }
+      : { item, score: hit.score };
+    scored.push({ result, createdAtMs: Date.parse(item.createdAt) });
   }
 
-  results.sort(
-    (a, b) =>
-      b.score - a.score ||
-      new Date(b.item.createdAt).getTime() -
-        new Date(a.item.createdAt).getTime(),
+  scored.sort(
+    (a, b) => b.result.score - a.result.score || b.createdAtMs - a.createdAtMs,
   );
-  return results;
+  return scored.map((entry) => entry.result);
 }
 
 /** True for items that belong on a todo list rather than in the card grid. */

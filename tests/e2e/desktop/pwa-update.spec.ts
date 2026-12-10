@@ -60,6 +60,34 @@ test.describe('PWA release transitions', () => {
     }
   });
 
+  test('main app boots from cached manifest without hanging when the network manifest stalls', async ({
+    browser,
+    webOrigin,
+  }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      const page = await context.newPage();
+      await page.goto(webOrigin);
+      await expect(
+        page.getByRole('button', { name: 'Inbox', exact: true }).first(),
+      ).toBeVisible();
+
+      await page.route('**/asset-manifest.json*', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await route.continue().catch(() => {});
+      });
+
+      const start = Date.now();
+      await page.reload();
+      await expect(
+        page.getByRole('button', { name: 'Inbox', exact: true }).first(),
+      ).toBeVisible();
+      expect(Date.now() - start).toBeLessThan(3000);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('capture query-string navigation serves the capture shell from the service worker', async ({
     browser,
     webOrigin,

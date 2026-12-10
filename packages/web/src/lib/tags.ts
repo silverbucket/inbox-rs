@@ -141,16 +141,51 @@ export function tagChoices(
   items: readonly InboxItem[],
   filter: TagFilter,
 ): TagChoice[] {
-  const base: TagFilter = { tags: filter.tags, untagged: false };
-  return tagCounts(items).map(({ tag }) => {
-    const on = !filter.untagged && filter.tags.includes(tag);
-    const next = on ? base : { ...base, tags: [...base.tags, tag] };
-    return {
-      tag,
-      on,
-      count: items.filter((item) => matchesTagFilter(item, next)).length,
-    };
-  });
+  const overallCounts = new Map<string, number>();
+  const coCounts = new Map<string, number>();
+  const active = new Set(filter.tags);
+  let baseMatchCount = 0;
+
+  for (const item of items) {
+    const tags = itemTags(item);
+    if (tags.length === 0) {
+      if (active.size === 0) baseMatchCount++;
+      continue;
+    }
+
+    let seen: Set<string> | null = null;
+    let matchedActive = 0;
+    for (const tag of tags) {
+      overallCounts.set(tag, (overallCounts.get(tag) ?? 0) + 1);
+      if (tags.length > 1) {
+        if (!seen) seen = new Set<string>();
+        if (seen.has(tag)) continue;
+        seen.add(tag);
+      }
+      if (active.size > 0 && active.has(tag)) {
+        matchedActive++;
+      }
+    }
+
+    if (matchedActive === active.size) {
+      baseMatchCount++;
+      const uniqueTags = seen ?? tags;
+      for (const tag of uniqueTags) {
+        coCounts.set(tag, (coCounts.get(tag) ?? 0) + 1);
+      }
+    }
+  }
+
+  return [...overallCounts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag]) => {
+      const on = !filter.untagged && active.has(tag);
+      return {
+        tag,
+        on,
+        count: on ? baseMatchCount : (coCounts.get(tag) ?? 0),
+      };
+    });
 }
 
 /**

@@ -178,12 +178,45 @@ export async function setOfflineTranscriptionEnabled(enabled: boolean) {
   }));
 }
 
-type ConnectionInfo = { saveData?: boolean };
+type ConnectionInfo = {
+  saveData?: boolean;
+  effectiveType?: string;
+};
 
-/** True when the browser reports a data-saver or metered preference. */
+const SLOW_CONNECTION_TYPES = new Set(['slow-2g', '2g', '3g']);
+
+function connectionOf(
+  nav: Navigator | undefined = typeof navigator !== 'undefined'
+    ? navigator
+    : undefined,
+): ConnectionInfo | undefined {
+  if (!nav) return undefined;
+  const withConn = nav as Navigator & {
+    connection?: ConnectionInfo;
+    mozConnection?: ConnectionInfo;
+    webkitConnection?: ConnectionInfo;
+  };
+  return (
+    withConn.connection ?? withConn.mozConnection ?? withConn.webkitConnection
+  );
+}
+
+/** True when the browser reports a slow cellular connection. */
+export function connectionIsSlow(nav: Navigator = navigator): boolean {
+  const effectiveType = connectionOf(nav)?.effectiveType;
+  return (
+    typeof effectiveType === 'string' &&
+    SLOW_CONNECTION_TYPES.has(effectiveType)
+  );
+}
+
+/**
+ * True when the browser reports a data-saver preference or a slow cellular
+ * connection (`slow-2g`, `2g`, `3g`) where background downloads should wait
+ * for a manual trigger.
+ */
 export function connectionPrefersSavingData(nav: Navigator = navigator) {
-  const conn = (nav as Navigator & { connection?: ConnectionInfo }).connection;
-  return conn?.saveData === true;
+  return connectionOf(nav)?.saveData === true || connectionIsSlow(nav);
 }
 
 /**
@@ -194,13 +227,18 @@ export function shouldAutoDownload(conditions: {
   enabled: boolean;
   online: boolean;
   saveData: boolean;
+  effectiveType?: string;
   ready: boolean;
   downloading: boolean;
 }): boolean {
+  const slowConnection =
+    typeof conditions.effectiveType === 'string' &&
+    SLOW_CONNECTION_TYPES.has(conditions.effectiveType);
   return (
     conditions.enabled &&
     conditions.online &&
     !conditions.saveData &&
+    !slowConnection &&
     !conditions.ready &&
     !conditions.downloading
   );
@@ -235,11 +273,13 @@ export function scheduleAutoTranscriptionDownload(): void {
   const attempt = () => {
     void refreshTranscriptionModelStatus().then(() => {
       const model = get(transcriptionModel);
+      const conn = connectionOf();
       if (
         shouldAutoDownload({
           enabled: get(offlineTranscriptionEnabled),
           online: get(browserOnline),
-          saveData: connectionPrefersSavingData(),
+          saveData: conn?.saveData === true,
+          effectiveType: conn?.effectiveType,
           ready: model.ready,
           downloading: model.downloading,
         })
@@ -267,8 +307,11 @@ export function summariseTranscriptionModel(
     return `Downloads the ${TRANSCRIPTION_MODEL_SIZE_LABEL} model the first time you transcribe.`;
   if (!online)
     return `Will download (${TRANSCRIPTION_MODEL_SIZE_LABEL}) when you're online.`;
-  if (connectionPrefersSavingData()) {
+  if (connectionOf()?.saveData === true) {
     return `Data saver is on. Download (${TRANSCRIPTION_MODEL_SIZE_LABEL}) when you're ready.`;
+  }
+  if (connectionIsSlow()) {
+    return `Slow connection detected. Download (${TRANSCRIPTION_MODEL_SIZE_LABEL}) when you're ready.`;
   }
   return `Downloading soon (${TRANSCRIPTION_MODEL_SIZE_LABEL}).`;
 }

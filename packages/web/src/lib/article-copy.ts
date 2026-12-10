@@ -34,6 +34,11 @@ import {
   type FetchedArticle,
   fetchArticle,
 } from './link-metadata';
+import {
+  getEffectiveConnectionType,
+  getNetworkQuality,
+  isSaveDataEnabled,
+} from './network';
 import { normalize } from './search';
 import {
   cachedArticleText,
@@ -42,6 +47,7 @@ import {
   restoring,
   storeArticleText,
   syncedThisSession,
+  syncing,
   updateItem,
   userSettings,
 } from './stores';
@@ -478,6 +484,9 @@ export function fillNewBookmark(
   item: BookmarkItem,
   preview = true,
 ): Promise<void> {
+  if (isSaveDataEnabled() || getNetworkQuality() === 'offline') {
+    return Promise.resolve();
+  }
   // Claimed at once, so the catch-up below leaves it to this call.
   attempted.add(item.id);
   return (preview ? enrichBookmark(item) : Promise.resolve())
@@ -499,6 +508,26 @@ export function fillNewBookmark(
 const CATCH_UP_DAYS = 30;
 const CATCH_UP_SETTLE_MS = 3000;
 
+/** True when background article fetches should yield to Save-Data or 2G links. */
+function isPausedForNetwork(): boolean {
+  if (isSaveDataEnabled()) return true;
+  const effectiveType = getEffectiveConnectionType();
+  return effectiveType === 'slow-2g' || effectiveType === '2g';
+}
+
+function getSyncingStore() {
+  try {
+    return syncing;
+  } catch {
+    return undefined;
+  }
+}
+
+function isRsSyncing(): boolean {
+  const store = getSyncingStore();
+  return store ? get(store) : false;
+}
+
 /** True for a bookmark nobody has looked at for an article yet. */
 export function lacksArticleCheck(item: InboxItem): item is BookmarkItem {
   return item.type === 'bookmark' && !item.articlePath && !item.articleChecked;
@@ -513,9 +542,12 @@ function isRecent(item: BookmarkItem, now: number): boolean {
 
 async function catchUp(stopped: () => boolean): Promise<void> {
   // Not before this session has synced: the opt-out may have been set on
-  // another device, and this one would act on what it last knew.
-  if (get(restoring) || !get(syncedThisSession)) return;
-  if (!articleCopiesEnabled() || !navigator.onLine) return;
+  // another device, and this one would act on what it last knew. Also yield
+  // while RS sync is active or when the user is on Save-Data / 2G.
+  if (get(restoring) || !get(syncedThisSession) || isRsSyncing()) return;
+  if (!articleCopiesEnabled() || !navigator.onLine || isPausedForNetwork()) {
+    return;
+  }
   const now = Date.now();
   const waiting = Object.values(get(items)).filter(
     (item): item is BookmarkItem =>
@@ -528,7 +560,15 @@ async function catchUp(stopped: () => boolean): Promise<void> {
     // The snapshot may be stale by now; act on the live bookmark.
     const live = get(items)[item.id];
     if (!live || !lacksArticleCheck(live) || attempted.has(live.id)) continue;
-    if (stopped() || !articleCopiesEnabled() || !navigator.onLine) return;
+    if (
+      stopped() ||
+      isRsSyncing() ||
+      !articleCopiesEnabled() ||
+      !navigator.onLine ||
+      isPausedForNetwork()
+    ) {
+      return;
+    }
     await keepBookmarkArticle(live).catch((e) => {
       console.warn('Keeping the article failed:', live.url, e);
     });
@@ -568,11 +608,13 @@ export function startArticleCatchUp(): () => void {
     if (stopped) return;
     timer = setTimeout(() => void run(), CATCH_UP_SETTLE_MS);
   };
+  const syncingStore = getSyncingStore();
   const stops = [
     items.subscribe(schedule),
     restoring.subscribe(schedule),
     syncedThisSession.subscribe(schedule),
     userSettings.subscribe(schedule),
+    ...(syncingStore ? [syncingStore.subscribe(schedule)] : []),
   ];
   window.addEventListener('online', schedule);
   return () => {

@@ -81,12 +81,20 @@
   // instead of all at once. At a few thousand items, mounting every card up
   // front means thousands of components (and, for media cards, thousands of
   // queued fetches) before first paint. The sentinel below grows the window
-  // when it approaches the viewport. The count is monotonic within a mount —
-  // shrinking it on filter changes would yank the scroll position out from
-  // under the user; a filtered list simply shows up to the already-earned
-  // window. The status bar always reflects the true total.
+  // when it approaches the viewport. Resetting back to PAGE on tag-filter
+  // changes keeps switching filters snappy without eagerly mounting hundreds
+  // of cards. The status bar always reflects the true total.
   const PAGE = 60;
   let visibleCount = $state(PAGE);
+  let archivedVisibleCount = $state(PAGE);
+  const filterKey = $derived(
+    `${filter.untagged ? '1' : '0'}|${filter.tags.join(',')}`,
+  );
+  $effect(() => {
+    void filterKey;
+    visibleCount = PAGE;
+    archivedVisibleCount = PAGE;
+  });
   /** Each group's share of the rendering window, in display order. */
   const visibleGroups = $derived.by(() => {
     let budget = visibleCount;
@@ -102,7 +110,6 @@
   // Same incremental-rendering safeguard for the archived section:
   // expanding it must not mount every archived card (and queue every media
   // fetch) in one update.
-  let archivedVisibleCount = $state(PAGE);
   const visibleArchived = $derived(archived.slice(0, archivedVisibleCount));
 
   // ── Card hints ──────────────────────────────────────────────────────
@@ -130,8 +137,7 @@
     return text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text;
   }
 
-  /** The flag, filing suggestion and emphasis a card shows in the Inbox. */
-  function hintsFor(item: InboxItem): CardHints {
+  function computeHints(item: InboxItem): CardHints {
     const dup = duplicates.get(item.id);
     // A filed copy is the one to know about: the card may not need keeping.
     const filed = dup?.find((copy) => copy.collectionId);
@@ -151,6 +157,22 @@
       stale: ageBucket(item, $now) === 'stale',
       active: item.id === triageCurrent,
     };
+  }
+
+  /** Precomputed hints for all currently rendered cards, avoiding per-template calls. */
+  const hintsById = $derived.by(() => {
+    const map = new Map<string, CardHints>();
+    for (const g of visibleGroups) {
+      for (const item of g.shown) {
+        map.set(item.id, computeHints(item));
+      }
+    }
+    return map;
+  });
+
+  /** The flag, filing suggestion and emphasis a card shows in the Inbox. */
+  function hintsFor(item: InboxItem): CardHints {
+    return hintsById.get(item.id) ?? computeHints(item);
   }
 
   /** A card's "fetch the title" button: ask the page, say so if it has none. */
@@ -300,7 +322,7 @@
           <div class="grid-wrap">
             <div class="grid">
               {#each g.shown as item (item.id)}
-                <InboxCard {item} {onselect} hints={hintsFor(item)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} activeTags={filter.tags} ontagpick={pickTag} />
+                <InboxCard {item} {onselect} hints={hintsById.get(item.id)} onfile={(c) => fileCard(item, c)} onfetchtitle={() => fetchTitle(item)} oncompare={() => compare(item)} activeTags={filter.tags} ontagpick={pickTag} />
               {/each}
             </div>
           </div>

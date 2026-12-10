@@ -181,10 +181,10 @@
     const close = (e: Event) => {
       if (e.target !== input) dismissed = true;
     };
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', close, { capture: true, passive: true });
     window.addEventListener('resize', close);
     return () => {
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', close, { capture: true });
       window.removeEventListener('resize', close);
     };
   });

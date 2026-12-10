@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { InboxItem } from '@inbox-rs/rs-module';
-  import { type DndEvent, dragHandleZone } from 'svelte-dnd-action';
+  import { type DndEvent, dragHandleZone, TRIGGERS } from 'svelte-dnd-action';
   import { flip } from 'svelte/animate';
   import { slide, fade } from 'svelte/transition';
   import { createDndLeaveGuard } from '../lib/dnd-leave-guard';
   import { createReorderFade } from '../lib/reorder-fade';
+  import { inview } from '../lib/actions';
   import { onDestroy, onMount } from 'svelte';
   import {
     allTodos, visibleTodos, visibleOnCalendarTodos, reorderTodosGlobal,
@@ -107,8 +108,8 @@
   // Group map by collection id, so each TodoRow can show its collection's color
   // and the parent group color without re-deriving per row.
   const collectionMap = $derived($collections);
-  const groupMap = $derived(() => {
-    const out: Record<string, typeof $sortedGroups[number]> = {};
+  const groupMap = $derived.by(() => {
+    const out: Record<string, (typeof $sortedGroups)[number]> = {};
     for (const g of $sortedGroups) out[g.id] = g;
     return out;
   });
@@ -167,8 +168,19 @@
 
   async function toggleSection(section: HorizonSection) {
     const next = new Set(collapsed);
-    if (next.has(section)) next.delete(section);
-    else next.add(section);
+    const expanding = next.has(section);
+    if (expanding) {
+      next.delete(section);
+      if ((sectionLimits[section] ?? 0) === 0 && sectionItems[section].length > 0) {
+        sectionExtra = { ...sectionExtra, [section]: PAGE };
+      }
+    } else {
+      next.add(section);
+      if (section in sectionExtra) {
+        const { [section]: _, ...rest } = sectionExtra;
+        sectionExtra = rest;
+      }
+    }
     try {
       await updateConfig({ collapsedPlanSections: [...next] });
     } catch (error) {
@@ -200,21 +212,151 @@
     unplanned: null,
   };
 
-  // Local mutable copies for the dnd zones, one per section. Kept in sync
-  // with the derived lists whenever upstream changes — except mid-drag, where
-  // `handleDndConsider` is authoritative.
-  let dndSections = $state<Record<string, Array<InboxItem & { id: string }>>>({});
+  // ── Views ─────────────────────────────────────────────────────────────
+  // One plan, four layouts. Horizon and Board share the section zones and
+  // drop logic below; Today and Calendar are read-mostly views of the same
+  // placements. The choice syncs via appConfig; unset means Today on
+  // phones and Horizon elsewhere.
+  type TodosView = 'today' | 'horizon' | 'board' | 'calendar';
+  const VIEWS: Array<{ id: TodosView; label: string }> = [
+    { id: 'today', label: 'Today' },
+    { id: 'horizon', label: 'Plan' },
+    { id: 'board', label: 'Board' },
+    { id: 'calendar', label: 'Calendar' },
+  ];
+  let narrow = $state(false);
+  $effect(() => {
+    const mql = window.matchMedia('(max-width: 600px)');
+    narrow = mql.matches;
+    const handler = (e: MediaQueryListEvent) => { narrow = e.matches; };
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  });
+  const view = $derived<TodosView>($appConfig.todosView ?? (narrow ? 'today' : 'horizon'));
+  /** The On-calendar receipts render only in Horizon and Board. */
+  const showsReceipts = $derived((view === 'horizon' || view === 'board') && onCalendarTodos.length > 0);
+
+  async function setView(next: TodosView) {
+    try {
+      await updateConfig({ todosView: next });
+    } catch (error) {
+      console.error('Failed to switch Todos view', error);
+    }
+  }
+
+  /** Board columns; Later, Someday and Not planned sit in the side tray. */
+  const BOARD_COLUMNS: HorizonSection[] = ['next', 'week', 'nextWeek', 'month', 'nextMonth'];
+  const TRAY_SECTIONS: HorizonSection[] = ['later', 'someday', 'unplanned'];
+  let openTrays = $state<Set<HorizonSection>>(new Set());
+  function toggleTray(section: HorizonSection) {
+    const next = new Set(openTrays);
+    if (next.has(section)) {
+      next.delete(section);
+      if (section in sectionExtra) {
+        const { [section]: _, ...rest } = sectionExtra;
+        sectionExtra = rest;
+      }
+    } else {
+      next.add(section);
+    }
+    openTrays = next;
+  }
+
+  // ── Incremental list rendering ────────────────────────────────────────
+  // Mount todo rows in pages of PAGE as the user scrolls so switching to Plan
+  // or expanding long sections stays responsive even with hundreds of todos.
+  const PAGE = 50;
+  let sectionExtra = $state<Partial<Record<HorizonSection, number>>>({});
+  let dueVisible = $state(PAGE);
+  let completedVisible = $state(PAGE);
+  let onCalendarVisible = $state(PAGE);
+
+  const paginationKey = $derived(
+    `${view}|${filter.untagged ? '1' : '0'}|${filter.tags.join(',')}`,
+  );
+  $effect(() => {
+    void paginationKey;
+    sectionExtra = {};
+    dueVisible = PAGE;
+    completedVisible = PAGE;
+    onCalendarVisible = PAGE;
+  });
+
+  const shownDueTodos = $derived(dueTodos.slice(0, dueVisible));
+  const shownCompletedTodos = $derived(completedTodos.slice(0, completedVisible));
+  const shownOnCalendarTodos = $derived(onCalendarTodos.slice(0, onCalendarVisible));
+
+  const sectionLimits = $derived.by(() => {
+    const out = {} as Record<HorizonSection, number>;
+    if (view === 'board') {
+      for (const s of HORIZON_ORDER) {
+        out[s] = PAGE + (sectionExtra[s] ?? 0);
+      }
+      return out;
+    }
+    // Share an initial budget of PAGE across the due band and expanded
+    // sections so switching to Plan mounts <= ~50 rows up front; each section
+    // streams the rest independently on scroll.
+    let budget = Math.max(0, PAGE - Math.min(dueTodos.length, dueVisible));
+    for (const s of HORIZON_ORDER) {
+      const extra = sectionExtra[s] ?? 0;
+      if (collapsed.has(s)) {
+        out[s] = extra;
+        continue;
+      }
+      const len = sectionItems[s].length;
+      const base = Math.min(len, budget);
+      budget -= base;
+      out[s] = base + extra;
+    }
+    return out;
+  });
+
+  function growSection(section: HorizonSection) {
+    const total = sectionItems[section].length;
+    if (sectionLimits[section] >= total) return;
+    sectionExtra = {
+      ...sectionExtra,
+      [section]: (sectionExtra[section] ?? 0) + PAGE,
+    };
+  }
+
+  // Local mutable copies for the dnd zones, split into the visible window
+  // (passed to dragHandleZone so its items match the rendered <li> count 1:1)
+  // and the unmounted tail (preserved intact across drags and appended when
+  // persisting the full manual order).
+  let dndVisible = $state<Partial<Record<HorizonSection, Array<InboxItem & { id: string }>>>>({});
+  let dndTail = $state<Partial<Record<HorizonSection, Array<InboxItem & { id: string }>>>>({});
   // Drops still being written. While any are outstanding, the lists keep
   // showing what the user dropped instead of snapping back to the stored
   // order between writes; the last one to finish resyncs.
   let settling = 0;
+  let dragging = false;
+
+  function buildDndSlices() {
+    const nextVisible = {} as Record<HorizonSection, Array<InboxItem & { id: string }>>;
+    const nextTail = {} as Record<HorizonSection, Array<InboxItem & { id: string }>>;
+    for (const s of HORIZON_ORDER) {
+      const list = sectionItems[s];
+      const limit = sectionLimits[s];
+      nextVisible[s] = list.slice(0, limit).map(t => ({ ...t }));
+      nextTail[s] = list.slice(limit);
+    }
+    return { nextVisible, nextTail };
+  }
+
   $effect(() => {
-    const next = Object.fromEntries(
-      HORIZON_ORDER.map(s => [s, sectionItems[s].map(t => ({ ...t }))]),
-    );
-    if (settling > 0) return;
-    dndSections = next;
+    const { nextVisible, nextTail } = buildDndSlices();
+    if (settling > 0 || dragging) return;
+    dndVisible = nextVisible;
+    dndTail = nextTail;
   });
+
+  function sectionCount(section: HorizonSection): number {
+    return dndVisible[section]
+      ? dndVisible[section].length + (dndTail[section]?.length ?? 0)
+      : sectionItems[section].length;
+  }
 
   // Rows fade when added or removed, but not while being reordered — a
   // lingering outro copy makes svelte-dnd-action lose the row it is carrying.
@@ -230,8 +372,17 @@
     e: CustomEvent<DndEvent<InboxItem & { id: string }>>,
   ) {
     if (leaveGuard.ignores(e.detail.info)) return;
+    if (e.detail.info.trigger === TRIGGERS.DRAG_STOPPED) {
+      dragging = false;
+      void reorderFade.end();
+      const { nextVisible, nextTail } = buildDndSlices();
+      dndVisible = nextVisible;
+      dndTail = nextTail;
+      return;
+    }
+    dragging = true;
     reorderFade.start();
-    dndSections = { ...dndSections, [section]: e.detail.items };
+    dndVisible = { ...dndVisible, [section]: e.detail.items };
   }
 
   // A cross-section drag finalizes both zones (and, for keyboard drags, the
@@ -268,7 +419,10 @@
       }
       const shown = [
         ...dueTodos.map(t => t.id),
-        ...HORIZON_ORDER.flatMap(s => (dndSections[s] ?? []).map(t => t.id)),
+        ...HORIZON_ORDER.flatMap(s => [
+          ...(dndVisible[s] ?? []).map(t => t.id),
+          ...(dndTail[s] ?? []).map(t => t.id),
+        ]),
       ];
       const job: SettleJob = {
         // While a tag filter hides some todos they keep their places: the
@@ -338,17 +492,18 @@
   }
 
   function resetSections() {
-    dndSections = Object.fromEntries(
-      HORIZON_ORDER.map(s => [s, sectionItems[s].map(t => ({ ...t }))]),
-    );
+    const { nextVisible, nextTail } = buildDndSlices();
+    dndVisible = nextVisible;
+    dndTail = nextTail;
   }
 
   async function handleDndFinalize(
     section: HorizonSection,
     e: CustomEvent<DndEvent<InboxItem & { id: string }>>,
   ) {
+    dragging = false;
     leaveGuard.reset();
-    dndSections = { ...dndSections, [section]: e.detail.items };
+    dndVisible = { ...dndVisible, [section]: e.detail.items };
     // Rows that arrived from another section get that section's plan.
     for (const moved of e.detail.items) {
       if ((placements.get(moved.id)?.section ?? 'unplanned') === section) continue;
@@ -374,54 +529,13 @@
   }
 
   async function toggleCompletedSection() {
+    const nextExpanded = !completedExpanded;
+    if (!nextExpanded) completedVisible = PAGE;
     try {
-      await updateConfig({ completedTodosExpanded: !completedExpanded });
+      await updateConfig({ completedTodosExpanded: nextExpanded });
     } catch (error) {
       console.error('Failed to toggle completed todos section', error);
     }
-  }
-
-  // ── Views ─────────────────────────────────────────────────────────────
-  // One plan, four layouts. Horizon and Board share the section zones and
-  // drop logic above; Today and Calendar are read-mostly views of the same
-  // placements. The choice syncs via appConfig; unset means Today on
-  // phones and Horizon elsewhere.
-  type TodosView = 'today' | 'horizon' | 'board' | 'calendar';
-  const VIEWS: Array<{ id: TodosView; label: string }> = [
-    { id: 'today', label: 'Today' },
-    { id: 'horizon', label: 'Plan' },
-    { id: 'board', label: 'Board' },
-    { id: 'calendar', label: 'Calendar' },
-  ];
-  let narrow = $state(false);
-  $effect(() => {
-    const mql = window.matchMedia('(max-width: 600px)');
-    narrow = mql.matches;
-    const handler = (e: MediaQueryListEvent) => { narrow = e.matches; };
-    mql.addEventListener('change', handler);
-    return () => mql.removeEventListener('change', handler);
-  });
-  const view = $derived<TodosView>($appConfig.todosView ?? (narrow ? 'today' : 'horizon'));
-  /** The On-calendar receipts render only in Horizon and Board. */
-  const showsReceipts = $derived((view === 'horizon' || view === 'board') && onCalendarTodos.length > 0);
-
-  async function setView(next: TodosView) {
-    try {
-      await updateConfig({ todosView: next });
-    } catch (error) {
-      console.error('Failed to switch Todos view', error);
-    }
-  }
-
-  /** Board columns; Later, Someday and Not planned sit in the side tray. */
-  const BOARD_COLUMNS: HorizonSection[] = ['next', 'week', 'nextWeek', 'month', 'nextMonth'];
-  const TRAY_SECTIONS: HorizonSection[] = ['later', 'someday', 'unplanned'];
-  let openTrays = $state<Set<HorizonSection>>(new Set());
-  function toggleTray(section: HorizonSection) {
-    const next = new Set(openTrays);
-    if (next.has(section)) next.delete(section);
-    else next.add(section);
-    openTrays = next;
   }
 
   // ── Slipped review ────────────────────────────────────────────────────
@@ -445,7 +559,7 @@
   function lookupGroup(collectionId: string | undefined) {
     const col = lookupCollection(collectionId);
     if (!col?.groupId) return null;
-    return groupMap()[col.groupId] ?? null;
+    return groupMap[col.groupId] ?? null;
   }
 </script>
 
@@ -484,14 +598,16 @@
   {/snippet}
 
   {#snippet zone(section: HorizonSection, stacked: boolean)}
+    {@const visibleList = dndVisible[section] ?? []}
+    {@const hasMore = (dndTail[section]?.length ?? 0) > 0}
       <ul
         id="{stacked ? 'board' : 'horizon'}-list-{section}"
         class="todo-list horizon-list"
-        class:empty={(dndSections[section] ?? []).length === 0}
+        class:empty={sectionCount(section) === 0}
         role="list"
         use:dragHandleZone={{
-          items: dndSections[section] ?? [],
-          flipDurationMs: 200,
+          items: visibleList,
+          flipDurationMs: isTouchDevice ? 0 : 200,
           // The grip is at the left edge of a wide row. Follow the pointer so
           // a diagonal drag inside the list isn't rejected when the row's
           // centre extends beyond the zone.
@@ -507,9 +623,9 @@
         onconsider={(e) => handleDndConsider(section, e)}
         onfinalize={(e) => handleDndFinalize(section, e)}
       >
-        {#each dndSections[section] ?? [] as todo (todo.id)}
+        {#each visibleList as todo (todo.id)}
           <li
-            animate:flip={{ duration: 200 }}
+            animate:flip={{ duration: isTouchDevice ? 0 : 200 }}
             in:reorderFade.fade={{ duration: 180 }}
             out:reorderFade.fade={{ duration: 120 }}
           >
@@ -529,6 +645,15 @@
           </li>
         {/each}
       </ul>
+      {#if hasMore}
+        {#key visibleList.length}
+          <div
+            class="load-sentinel"
+            aria-hidden="true"
+            use:inview={() => growSection(section)}
+          ></div>
+        {/key}
+      {/if}
   {/snippet}
 
   {#snippet board()}
@@ -543,20 +668,33 @@
           {#if overdueTodos.length > 0}
             <button type="button" class="review-btn" onclick={() => (reviewOpen = true)}>Review {overdueTodos.length} overdue</button>
           {/if}
-          <ul class="todo-list" role="list">
-            {#each dueTodos as todo (todo.id)}
-              <TodoRow
-                activeTags={filter.tags}
-                ontagpick={pickTag}
-                {todo}
-                stacked
-                collection={lookupCollection(todo.collectionId)}
-                group={lookupGroup(todo.collectionId)}
-                {onselect}
-                onaddincollection={onaddtodoincollection}
-              />
-            {/each}
-          </ul>
+          <div class="col-scroll">
+            <ul class="todo-list" role="list">
+              {#each shownDueTodos as todo (todo.id)}
+                <TodoRow
+                  activeTags={filter.tags}
+                  ontagpick={pickTag}
+                  {todo}
+                  stacked
+                  collection={lookupCollection(todo.collectionId)}
+                  group={lookupGroup(todo.collectionId)}
+                  {onselect}
+                  onaddincollection={onaddtodoincollection}
+                />
+              {/each}
+            </ul>
+            {#if dueVisible < dueTodos.length}
+              {#key dueVisible}
+                <div
+                  class="load-sentinel"
+                  aria-hidden="true"
+                  use:inview={() => {
+                    dueVisible = Math.min(dueVisible + PAGE, dueTodos.length);
+                  }}
+                ></div>
+              {/key}
+            {/if}
+          </div>
         </section>
       {/if}
       {#each BOARD_COLUMNS as section (section)}
@@ -565,7 +703,7 @@
           <div class="col-head">
             <span class="swatch" aria-hidden="true"></span>
             <h2 class="col-label" id="board-{section}">{info.label}</h2>
-            <span class="col-count">{(dndSections[section] ?? []).length}</span>
+            <span class="col-count">{sectionCount(section)}</span>
           </div>
           <div class="col-sub">
             {#if section === 'next' && rolledCount > 0}
@@ -574,14 +712,16 @@
               {info.range}
             {/if}
           </div>
-          {@render zone(section, true)}
+          <div class="col-scroll">
+            {@render zone(section, true)}
+          </div>
         </section>
       {/each}
       <aside class="tray" aria-label="Off the board">
         <h2 class="tray-title">Off the board</h2>
         {#each TRAY_SECTIONS as section (section)}
           {@const info = sectionInfo(section, today)}
-          {@const count = (dndSections[section] ?? []).length}
+          {@const count = sectionCount(section)}
           <section class="tray-group" style="--h: var(--horizon-{section})">
             <button
               type="button"
@@ -596,7 +736,7 @@
             {#if openTrays.has(section)}
               {@render zone(section, true)}
             {:else if count > 0}
-              <p class="tray-peek">{peek(dndSections[section] ?? [])}</p>
+              <p class="tray-peek">{peek(sectionItems[section])}</p>
             {/if}
           </section>
         {/each}
@@ -677,7 +817,7 @@
              no transition wrapper (a div between ul and li breaks list
              semantics for assistive tech). -->
         <ul class="todo-list" role="list">
-          {#each dueTodos as todo (todo.id)}
+          {#each shownDueTodos as todo (todo.id)}
             <TodoRow
               activeTags={filter.tags}
               ontagpick={pickTag}
@@ -690,12 +830,23 @@
             />
           {/each}
         </ul>
+        {#if dueVisible < dueTodos.length}
+          {#key dueVisible}
+            <div
+              class="load-sentinel"
+              aria-hidden="true"
+              use:inview={() => {
+                dueVisible = Math.min(dueVisible + PAGE, dueTodos.length);
+              }}
+            ></div>
+          {/key}
+        {/if}
       </section>
     {/if}
 
     {#each shownSections as section (section)}
       {@const info = sectionInfo(section, today)}
-      {@const list = dndSections[section] ?? []}
+      {@const count = sectionCount(section)}
       {@const isCollapsed = collapsed.has(section)}
       <section
         class="horizon"
@@ -718,8 +869,8 @@
               <span class="swatch" aria-hidden="true"></span>{info.label}
             </h2>
             {#if info.range}<span class="horizon-range">{info.range}</span>{/if}
-            {#if isCollapsed && list.length > 0}
-              <span class="horizon-peek">{peek(list)}</span>
+            {#if isCollapsed && count > 0}
+              <span class="horizon-peek">{peek(sectionItems[section])}</span>
             {/if}
           </button>
           {#if section === 'next' && rolledCount > 0}
@@ -727,12 +878,12 @@
               {rolledCount} rolled over · Review
             </button>
           {/if}
-          <span class="horizon-count" aria-label="{list.length} todos">{list.length}</span>
+          <span class="horizon-count" aria-label="{count} todos">{count}</span>
         </div>
 
         {#if !isCollapsed}
           {@render zone(section, false)}
-          {#if section === 'next' && list.length === 0}
+          {#if section === 'next' && count === 0}
             <p class="horizon-hint">Nothing lined up. Drag a todo here, or pick “Up next” from When?.</p>
           {:else if section === 'unplanned'}
             <p class="horizon-hint">Drag these into a section above, or open one and choose When?.</p>
@@ -762,8 +913,8 @@
             role="list"
             transition:slide={{ duration: isTouchDevice ? 0 : 200 }}
           >
-            {#each completedTodos as todo (todo.id)}
-              <div in:fade={{ duration: 150 }}>
+            {#each shownCompletedTodos as todo (todo.id)}
+              <div in:fade={{ duration: isTouchDevice ? 0 : 150 }}>
                 <TodoRow
                   activeTags={filter.tags}
                   ontagpick={pickTag}
@@ -776,6 +927,17 @@
               </div>
             {/each}
           </ul>
+          {#if completedVisible < completedTodos.length}
+            {#key completedVisible}
+              <div
+                class="load-sentinel"
+                aria-hidden="true"
+                use:inview={() => {
+                  completedVisible = Math.min(completedVisible + PAGE, completedTodos.length);
+                }}
+              ></div>
+            {/key}
+          {/if}
         {/if}
       </div>
     {/if}
@@ -784,7 +946,10 @@
       <div class="completed-section">
         <button type="button"
           class="btn-completed-toggle"
-          onclick={() => (onCalendarExpanded = !onCalendarExpanded)}
+          onclick={() => {
+            onCalendarExpanded = !onCalendarExpanded;
+            if (!onCalendarExpanded) onCalendarVisible = PAGE;
+          }}
           aria-expanded={onCalendarExpanded}
         >
           <svg aria-hidden="true" class="chevron" class:open={onCalendarExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -799,7 +964,7 @@
             role="list"
             transition:slide={{ duration: isTouchDevice ? 0 : 200 }}
           >
-            {#each onCalendarTodos as todo (todo.id)}
+            {#each shownOnCalendarTodos as todo (todo.id)}
               <TodoRow
                 activeTags={filter.tags}
                 ontagpick={pickTag}
@@ -811,6 +976,17 @@
               />
             {/each}
           </ul>
+          {#if onCalendarVisible < onCalendarTodos.length}
+            {#key onCalendarVisible}
+              <div
+                class="load-sentinel"
+                aria-hidden="true"
+                use:inview={() => {
+                  onCalendarVisible = Math.min(onCalendarVisible + PAGE, onCalendarTodos.length);
+                }}
+              ></div>
+            {/key}
+          {/if}
         {/if}
       </div>
     {/if}
@@ -1201,9 +1377,13 @@
     background: color-mix(in srgb, var(--h) 12%, var(--bg));
   }
 
-  .col :global(.todo-list) {
+  .col-scroll {
     max-height: 62vh;
     overflow-y: auto;
+  }
+
+  .load-sentinel {
+    height: 1px;
   }
 
   .col-head {

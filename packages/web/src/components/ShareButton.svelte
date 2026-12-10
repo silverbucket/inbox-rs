@@ -125,7 +125,7 @@
     font-size: 0.75rem;
     padding: 0.25rem 0.5rem;
     cursor: pointer;
-    transition: all 0.15s;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
   }
 
   .btn-share:hover:not(:disabled) {

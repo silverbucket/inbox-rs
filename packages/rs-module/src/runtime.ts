@@ -38,6 +38,77 @@ export interface RSDiscovery {
 /** Subset of the `fetch` API we use — narrow so it's easy to stub in tests. */
 type FetchLike = typeof fetch;
 
+/** Upper bound on metadata remoteStorage HTTP requests so lie-fi never hangs. */
+const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
+/** Upper bound on large binary PUT uploads (5 min) scaled by payload size. */
+const MAX_UPLOAD_TIMEOUT_MS = 300_000;
+
+function uploadTimeoutForBytes(byteLength: number): number {
+  // Base 15s + 1s per 64 KiB (~512 kbps floor), capped at 5 min, so large
+  // phone photos/audio finish on slow links while stalled uploads still abort.
+  const extraMs = Math.ceil(Math.max(0, byteLength) / (64 * 1024)) * 1_000;
+  return Math.min(MAX_UPLOAD_TIMEOUT_MS, DEFAULT_FETCH_TIMEOUT_MS + extraMs);
+}
+
+/**
+ * Run `fetchImpl` with a bounded timeout via `AbortController`, respecting any
+ * caller-provided `init?.signal` and always cleaning up the timer.
+ *
+ * When using the real global `fetch`, `signal` is forwarded so the underlying
+ * connection is aborted on timeout. Custom mock `fetchImpl` functions keep
+ * their exact arguments while still racing against the timeout.
+ */
+async function fetchWithTimeout<T = Response>(
+  fetchImpl: FetchLike,
+  attachSignal: boolean,
+  url: string,
+  init?: RequestInit,
+  consume?: (response: Response) => Promise<T>,
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+): Promise<T> {
+  const controller = new AbortController();
+  const externalSignal = init?.signal ?? undefined;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new DOMException(
+        `Request timed out after ${timeoutMs}ms`,
+        'TimeoutError',
+      );
+      controller.abort(err);
+      reject(err);
+    }, timeoutMs);
+  });
+  // Suppress unhandled rejection if fetch settles before the timer fires.
+  timeoutPromise.catch(() => {});
+
+  try {
+    const work = (async () => {
+      const response = await (attachSignal
+        ? fetchImpl(url, { ...init, signal: controller.signal })
+        : init !== undefined
+          ? fetchImpl(url, init)
+          : fetchImpl(url));
+      return (consume ? await consume(response) : response) as T;
+    })();
+    // Suppress unhandled rejection if the timeout rejects before fetch aborts.
+    work.catch(() => {});
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 /** Default storage key used by `createConfigStore`. */
 export const DEFAULT_CONFIG_STORAGE_KEY = 'inbox-rs-config';
 
@@ -94,9 +165,16 @@ export async function discoverStorage(
   const scheme = schemeForHost(host);
   const webfingerUrl = `${scheme}://${host}/.well-known/webfinger?resource=acct:${encodeURIComponent(userAddress)}`;
 
-  const response = await fetchImpl(webfingerUrl);
-  if (!response.ok) throw new Error(`WebFinger failed: ${response.status}`);
-  const data = await response.json();
+  const data = await fetchWithTimeout(
+    fetchImpl,
+    fetchImpl === fetch,
+    webfingerUrl,
+    undefined,
+    async (response) => {
+      if (!response.ok) throw new Error(`WebFinger failed: ${response.status}`);
+      return await response.json();
+    },
+  );
 
   const rsLink = Array.isArray(data?.links)
     ? (
@@ -213,6 +291,7 @@ export async function connectViaOAuth(
  */
 export class DirectRS {
   private readonly fetchImpl: FetchLike;
+  private readonly usesGlobalFetch: boolean;
   // Captured at construction once the optional fields on RSConfig have been
   // validated, so the type system reflects what the runtime guarantees.
   private readonly href: string;
@@ -223,6 +302,7 @@ export class DirectRS {
     if (!config.token) throw new Error('DirectRS requires config.token');
     this.href = config.href;
     this.token = config.token;
+    this.usesGlobalFetch = fetchImpl === fetch;
     // Bind to globalThis so member-access calls (`this.fetchImpl(...)`) don't
     // trip the browser's "Illegal invocation" check, which requires `this`
     // on the global `fetch` to be the Window. Without this, calling
@@ -232,6 +312,22 @@ export class DirectRS {
     // first bind wins) and for test mocks, whose call records still update
     // through the bound delegate.
     this.fetchImpl = fetchImpl.bind(globalThis);
+  }
+
+  private request<T = Response>(
+    path: string,
+    init: RequestInit,
+    consume?: (response: Response) => Promise<T>,
+    timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  ): Promise<T> {
+    return fetchWithTimeout(
+      this.fetchImpl,
+      this.usesGlobalFetch,
+      this.url(path),
+      init,
+      consume,
+      timeoutMs,
+    );
   }
 
   private get headers(): Record<string, string> {
@@ -244,12 +340,15 @@ export class DirectRS {
 
   /** GET a JSON object from `inbox/<path>`. A missing object is undefined. */
   async getObject<T extends object>(path: string): Promise<T | undefined> {
-    const response = await this.fetchImpl(this.url(path), {
-      headers: this.headers,
-    });
-    if (response.status === 404) return undefined;
-    if (!response.ok) throw new Error(`Get failed: ${response.status}`);
-    return (await response.json()) as T;
+    return await this.request(
+      path,
+      { headers: this.headers },
+      async (response) => {
+        if (response.status === 404) return undefined;
+        if (!response.ok) throw new Error(`Get failed: ${response.status}`);
+        return (await response.json()) as T;
+      },
+    );
   }
 
   /**
@@ -257,14 +356,18 @@ export class DirectRS {
    * ETags, by name. Sub-folders are left out; a missing folder is empty.
    */
   async listFolder(folder: string): Promise<Record<string, string>> {
-    const response = await this.fetchImpl(this.url(folder), {
-      headers: this.headers,
-    });
-    if (response.status === 404) return {};
-    if (!response.ok) throw new Error(`List failed: ${response.status}`);
-    const listing = (await response.json()) as {
-      items?: Record<string, unknown>;
-    } | null;
+    const listing = await this.request(
+      folder,
+      { headers: this.headers },
+      async (response) => {
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error(`List failed: ${response.status}`);
+        return (await response.json()) as {
+          items?: Record<string, unknown>;
+        } | null;
+      },
+    );
+    if (!listing) return {};
     // Current servers answer `{ items: { name: { ETag } } }`; the first
     // drafts of the spec answered `{ name: etag }`.
     const entries = (listing?.items ?? listing ?? {}) as Record<
@@ -290,7 +393,7 @@ export class DirectRS {
 
   /** PUT a JSON object to `inbox/<path>`. Throws on non-2xx. */
   async storeObject(path: string, obj: object): Promise<void> {
-    const response = await this.fetchImpl(this.url(path), {
+    const response = await this.request(path, {
       method: 'PUT',
       headers: { ...this.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(obj),
@@ -304,11 +407,16 @@ export class DirectRS {
     data: ArrayBuffer,
     mimeType: string,
   ): Promise<void> {
-    const response = await this.fetchImpl(this.url(path), {
-      method: 'PUT',
-      headers: { ...this.headers, 'Content-Type': mimeType },
-      body: data,
-    });
+    const response = await this.request(
+      path,
+      {
+        method: 'PUT',
+        headers: { ...this.headers, 'Content-Type': mimeType },
+        body: data,
+      },
+      undefined,
+      uploadTimeoutForBytes(data.byteLength),
+    );
     if (!response.ok) throw new Error(`Store file failed: ${response.status}`);
   }
 
