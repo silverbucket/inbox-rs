@@ -10,6 +10,7 @@ import {
   calendarAccountSchema,
   collectionGroupSchema,
   collectionSchema,
+  columnSetSchema,
   documentMetaSchema,
   emailSchema,
   imageMetaSchema,
@@ -24,6 +25,7 @@ import type {
   CalendarAccountRecord,
   Collection,
   CollectionGroup,
+  ColumnSet,
   InboxItem,
   InboxItemType,
   UserSettings,
@@ -174,6 +176,9 @@ export interface InboxModuleExports {
   getCollectionById(id: string): Promise<Collection | undefined>;
   storeCollection(collection: Collection): Promise<void>;
   removeCollection(id: string): Promise<void>;
+  getAllColumnSets(): Promise<Record<string, ColumnSet>>;
+  storeColumnSet(set: ColumnSet): Promise<void>;
+  removeColumnSet(id: string): Promise<void>;
   getAllGroups(): Promise<Record<string, CollectionGroup>>;
   getGroupById(id: string): Promise<CollectionGroup | undefined>;
   storeGroup(group: CollectionGroup): Promise<void>;
@@ -249,6 +254,7 @@ const InboxModule = {
     privateClient.declareType('app-config', appConfigSchema);
     privateClient.declareType('user-settings', userSettingsSchema);
     privateClient.declareType('collection', collectionSchema);
+    privateClient.declareType('column-set', columnSetSchema);
     privateClient.declareType('collection-group', collectionGroupSchema);
     privateClient.declareType('calendar-account', calendarAccountSchema);
 
@@ -515,6 +521,26 @@ const InboxModule = {
 
         async removeCollection(id: string): Promise<void> {
           await privateClient.remove(`collections/${id}`);
+        },
+
+        async getAllColumnSets(): Promise<Record<string, ColumnSet>> {
+          // See `getAll` above for why we pass `maxAge: false`.
+          const sets = (await privateClient.getAll('boards/', false)) as
+            | Record<string, ColumnSet>
+            | undefined;
+          return sets || {};
+        },
+
+        async storeColumnSet(set: ColumnSet): Promise<void> {
+          await privateClient.storeObject(
+            'column-set',
+            `boards/${set.id}`,
+            set,
+          );
+        },
+
+        async removeColumnSet(id: string): Promise<void> {
+          await privateClient.remove(`boards/${id}`);
         },
 
         async getAllGroups(): Promise<Record<string, CollectionGroup>> {

@@ -2,6 +2,7 @@ import type {
   AppConfig,
   Collection,
   CollectionGroup,
+  ColumnSet,
   InboxItem,
   UserSettings,
 } from '@inbox-rs/rs-module';
@@ -12,7 +13,7 @@ import {
 } from '@inbox-rs/rs-module';
 import type { Readable, Writable } from 'svelte/store';
 import { derived, get, writable } from 'svelte/store';
-import { columnOf } from './boards';
+import { boardsById, columnOf } from './boards';
 import {
   applyCalendarAccountChange,
   applyStoredCalendarAccounts,
@@ -158,6 +159,8 @@ export { collections } from './collections-store';
 
 import { collections } from './collections-store';
 export const groups = writable<Record<string, CollectionGroup>>({});
+/** Every board's columns, by set id, as stored in `boards/`. */
+export const storedColumnSets = writable<Record<string, ColumnSet>>({});
 const INITIAL_MIGRATION_ALERT_TIMEOUT_MS = 2500;
 
 function stripMigrationVersion<T>(doc: T): T {
@@ -457,6 +460,15 @@ async function loadGroups() {
   );
 }
 
+async function loadColumnSets() {
+  const inbox = getInbox();
+  return loadEntities<ColumnSet>(
+    () => inbox.getAllColumnSets(),
+    storedColumnSets,
+    'columns',
+  );
+}
+
 async function loadCalendarAccounts() {
   const inbox = getInbox();
   if (typeof inbox?.getAllCalendarAccounts !== 'function') return;
@@ -486,6 +498,7 @@ function runLoaders(): Promise<void> {
     loadUserSettings(),
     loadCollections(),
     loadGroups(),
+    loadColumnSets(),
     loadCalendarAccounts(),
   ])
     .then(() => undefined)
@@ -657,7 +670,6 @@ rs.on('connected', async () => {
 
 rs.on('disconnected', () => {
   startup.sessionSettled();
-  syncedThisSession.set(true);
   stopSyncIndicator();
   storageReachable.set(true);
   authorizationRequired.set(false);
@@ -692,6 +704,10 @@ rs.on('disconnected', () => {
   adoptStoredUserSettings({});
   collections.set({});
   groups.set({});
+  storedColumnSets.set({});
+  // Last: the account's data is gone, so nothing waiting on a first sync
+  // (moving boards) can act on it.
+  syncedThisSession.set(true);
 });
 
 // Wait for `ready` before getAll() — earlier calls sit in `_pendingGPD`
@@ -926,6 +942,25 @@ if (inboxRef) {
         }));
       } else if (!value) {
         groups.update((current) => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+    } else if (path.startsWith('boards/')) {
+      const key = path.slice('boards/'.length);
+      if (value && typeof value === 'object' && 'id' in value) {
+        const set = value as ColumnSet;
+        if (key !== set.id) return;
+        storedColumnSets.update((current) => ({
+          ...current,
+          [key]: {
+            ...set,
+            columns: Array.isArray(set.columns) ? set.columns : [],
+          },
+        }));
+      } else if (!value) {
+        storedColumnSets.update((current) => {
           const next = { ...current };
           delete next[key];
           return next;
@@ -1771,6 +1806,97 @@ export async function storeCollection(collection: Collection) {
   const clean = cleanForStorage(collection);
   await inbox.storeCollection(clean);
   collections.update((current) => ({ ...current, [clean.id]: clean }));
+}
+
+export async function storeColumnSet(set: ColumnSet) {
+  const clean = cleanForStorage(set);
+  await requireInbox().storeColumnSet(clean);
+  storedColumnSets.update((current) => ({ ...current, [clean.id]: clean }));
+  return clean;
+}
+
+export async function removeColumnSet(id: string) {
+  await requireInbox().removeColumnSet(id);
+  storedColumnSets.update((current) => {
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
+}
+
+/**
+ * Boards used to live in `config/app`, which every small setting rewrites,
+ * so a board edit could be lost to a fold made on another device. Copy them
+ * to their own documents once. With an account, wait for this session's
+ * first sync, so the list copied is the server's and not an old one that
+ * would bring back a board deleted elsewhere. The old list stays in
+ * `config/app` for older versions of the app.
+ */
+let movePass: Promise<void> | null = null;
+let moveHeld = 0;
+// The copies this session's move wrote, as written.
+const movedCopies = new Map<string, ColumnSet>();
+function moveColumnSetsOutOfConfig() {
+  const config = get(appConfig);
+  const list = config.columnSets;
+  const sets = list ?? [];
+  // With nothing to copy, run only to clear up copies an interrupted pass made.
+  if (movePass || moveHeld || config.columnSetsMoved) return;
+  if (!sets.length && !movedCopies.size) return;
+  if (get(restoring) || !get(syncedThisSession)) return;
+  if (!get(connected) && hasStoredSession()) return;
+  // The config changed under the move (synced, or cleared by signing out):
+  // stop, then start over from the config as it now is.
+  const stale = () => get(appConfig).columnSets !== list;
+  const stopped = () => stale() || moveHeld > 0;
+  movePass = (async () => {
+    try {
+      // A board an interrupted pass copied that has since left the list was
+      // deleted on an older version: delete the copy too, unless changed.
+      const ids = new Set(sets.map((s) => s.id));
+      for (const [id, copy] of movedCopies) {
+        if (stopped()) return;
+        if (ids.has(id)) continue;
+        if (get(storedColumnSets)[id] === copy) await removeColumnSet(id);
+        movedCopies.delete(id);
+      }
+      for (const set of sets) {
+        if (stopped()) return;
+        // Keep a board saved any other way. A copy an interrupted pass made
+        // is replaced, since the config now holds a newer version of it.
+        const current = get(storedColumnSets)[set.id];
+        if (current && current !== movedCopies.get(set.id)) continue;
+        movedCopies.set(set.id, await storeColumnSet(set));
+      }
+      if (!stopped() && sets.length)
+        await updateConfig({ columnSetsMoved: true });
+    } catch (e) {
+      console.error('[inbox] failed to move boards out of config:', e);
+    }
+  })().finally(() => {
+    movePass = null;
+    if (stale()) moveColumnSetsOutOfConfig();
+  });
+}
+
+/**
+ * Run `fn` with the move paused: any pass in progress finishes first, and
+ * none starts until `fn` is done. An import replaces boards and config, so
+ * a move must not write either under it.
+ */
+export async function holdColumnSetMove<T>(fn: () => Promise<T>): Promise<T> {
+  moveHeld++;
+  try {
+    await movePass;
+    return await fn();
+  } finally {
+    moveHeld--;
+    moveColumnSetsOutOfConfig();
+  }
+}
+// Each of these can make the move possible; re-check whenever one changes.
+for (const store of [appConfig, restoring, syncedThisSession, connected]) {
+  store.subscribe(() => moveColumnSetsOutOfConfig());
 }
 
 export async function setItemArchived(id: string, archived: boolean) {
@@ -2829,6 +2955,7 @@ export const visibleTodos = derived(
     todayStart,
     sessionVisibleTodoIds,
     groups,
+    storedColumnSets,
   ],
   ([
     $allTodos,
@@ -2839,6 +2966,7 @@ export const visibleTodos = derived(
     $todayStart,
     $kept,
     $groups,
+    $columnSets,
   ]) => {
     // A pin bypasses the filter, not archiving: a kept todo whose
     // collection — or its whole group — gets archived mid-session leaves
@@ -2851,6 +2979,7 @@ export const visibleTodos = derived(
         !!col.archived || !!(col.groupId && $groups[col.groupId]?.archived)
       );
     };
+    const boards = boardsById($columnSets, $config);
     // Lists keep their todos off the plan, except the one board column the
     // list brings back; those read as Someday when they have no plan.
     const listColumn = (todo: InboxItem): 'off' | 'someday' | 'on' => {
@@ -2858,9 +2987,7 @@ export const visibleTodos = derived(
         ? $collections[todo.collectionId]
         : undefined;
       if (!col?.offPlan) return 'on';
-      const set = col.planColumnId
-        ? $config.columnSets?.find((x) => x.id === col.boardSetId)
-        : undefined;
+      const set = col.planColumnId ? boards[col.boardSetId ?? ''] : undefined;
       return set && columnOf(todo, set) === col.planColumnId
         ? 'someday'
         : 'off';

@@ -8,6 +8,7 @@ import type {
 import { derived, get } from 'svelte/store';
 import {
   BOARD_UNSORTED,
+  boardsById,
   columnOf,
   copySet,
   mapPlanColumn,
@@ -22,52 +23,47 @@ import {
   collections,
   deleteItem,
   flushItemChanges,
+  holdColumnSetMove,
   items,
   moveItemToCollection,
+  removeColumnSet,
   storeCollection,
+  storeColumnSet,
+  storedColumnSets,
   storeItem,
   updateConfig,
 } from './stores';
 import { withTags } from './tags';
 
 /**
- * Board writes: column sets live in the app config, a collection's set in
- * the collection, and each item's column in the item. Every action reads
+ * Board writes: each column set is its own document (`boards/<id>`), a
+ * collection's set is in the collection, and each item's column in the item. Every action reads
  * the freshest copies (buffered remote edits applied) before writing.
  */
 
 /**
- * All column sets, in the user's order, each with Unsorted first. Sets
+ * All column sets, oldest first, each with Unsorted first. Sets
  * written by another device or an import aren't normalized on the way in,
  * and a board drops cards whose column is missing.
  */
-export const columnSets = derived(appConfig, ($c) =>
-  ($c.columnSets ?? []).map((s) => ({
-    ...s,
-    columns: normalizeColumns(s.columns),
-  })),
+export const columnSets = derived(
+  [storedColumnSets, appConfig],
+  ([$sets, $config]) =>
+    Object.values(boardsById($sets, $config))
+      .sort(
+        (a, b) =>
+          a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+      )
+      .map((s) => ({ ...s, columns: normalizeColumns(s.columns) })),
 );
 
 export function findSet(id: string | undefined): ColumnSet | undefined {
   return id ? get(columnSets).find((s) => s.id === id) : undefined;
 }
 
-async function saveSets(sets: ColumnSet[]) {
-  await updateConfig({
-    columnSets: sets.map((s) => ({
-      ...s,
-      columns: normalizeColumns(s.columns),
-    })),
-  });
-}
-
 /** Add a set, or replace the one with the same id. */
 export async function saveSet(set: ColumnSet) {
-  const sets = get(columnSets);
-  const at = sets.findIndex((s) => s.id === set.id);
-  await saveSets(
-    at === -1 ? [...sets, set] : sets.map((s, i) => (i === at ? set : s)),
-  );
+  await storeColumnSet({ ...set, columns: normalizeColumns(set.columns) });
 }
 
 /** Point collections at a set (or none). Turning a board off keeps item columns. */
@@ -98,7 +94,19 @@ export async function deleteSet(setId: string) {
   const users = Object.values(get(collections)).filter(
     (c) => c.boardSetId === setId,
   );
-  await saveSets(get(columnSets).filter((s) => s.id !== setId));
+  // Paused so a move running now can't copy it back after it's gone.
+  await holdColumnSetMove(async () => {
+    // Not moved yet: its old copy would show, and be moved back.
+    const config = get(appConfig);
+    if (
+      !config.columnSetsMoved &&
+      config.columnSets?.some((s) => s.id === setId)
+    )
+      await updateConfig({
+        columnSets: config.columnSets.filter((s) => s.id !== setId),
+      });
+    await removeColumnSet(setId);
+  });
   await setCollectionsBoard(
     users.map((c) => c.id),
     undefined,

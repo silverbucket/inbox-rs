@@ -5,25 +5,12 @@
  * message, leaving the dialog open under an error toast.
  */
 
-import type { Collection } from '@inbox-rs/rs-module';
-import {
-  ARMADIETTO_ORIGIN,
-  getInboxFolder,
-  type RsUser,
-} from '../helpers/armadietto';
+import type { Collection, ColumnSet } from '@inbox-rs/rs-module';
+import { getInboxFolder, type RsUser } from '../helpers/armadietto';
 import { expect, test } from '../helpers/fixtures';
 
 async function serverSets(user: RsUser, token: string) {
-  const r = await fetch(
-    `${ARMADIETTO_ORIGIN}/storage/${user.username}/inbox/config/app`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  const config = r.ok
-    ? ((await r.json()) as {
-        columnSets?: Array<{ id: string; name: string }>;
-      })
-    : {};
-  return config.columnSets ?? [];
+  return getInboxFolder<ColumnSet>(user, token, 'boards');
 }
 
 test('switching a collection to another board closes the dialog and sticks', async ({

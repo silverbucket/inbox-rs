@@ -1,4 +1,5 @@
 import {
+  type AppConfig,
   BOARD_UNSORTED,
   type BoardColumn,
   type Collection,
@@ -16,6 +17,22 @@ import {
  */
 
 export { BOARD_UNSORTED };
+
+/**
+ * Every board by id. Until this account's boards are moved out of
+ * `config/app` (offline, or before the first sync), the old list there
+ * still shows; a board's own document wins over its old copy.
+ */
+export function boardsById(
+  stored: Record<string, ColumnSet>,
+  config: AppConfig,
+): Record<string, ColumnSet> {
+  if (config.columnSetsMoved || !config.columnSets?.length) return stored;
+  return {
+    ...Object.fromEntries(config.columnSets.map((s) => [s.id, s])),
+    ...stored,
+  };
+}
 
 /** Muted, distinguishable column colours, in the order new columns take them. */
 export const COLUMN_COLORS = [

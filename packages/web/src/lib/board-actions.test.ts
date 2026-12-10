@@ -7,11 +7,22 @@ vi.mock('./stores', async () => {
   const appConfig = writable<Record<string, unknown>>({});
   const collections = writable<Record<string, Collection>>({});
   const items = writable<Record<string, InboxItem>>({});
+  const storedColumnSets = writable<Record<string, ColumnSet>>({});
   return {
     appConfig,
     collections,
     items,
+    storedColumnSets,
+    storeColumnSet: vi.fn(async (s: ColumnSet) => {
+      storedColumnSets.set({ ...get(storedColumnSets), [s.id]: s });
+    }),
+    removeColumnSet: vi.fn(async (id: string) => {
+      const next = { ...get(storedColumnSets) };
+      delete next[id];
+      storedColumnSets.set(next);
+    }),
     flushItemChanges: vi.fn(),
+    holdColumnSetMove: vi.fn((fn: () => Promise<unknown>) => fn()),
     updateConfig: vi.fn(async (patch: Record<string, unknown>) => {
       appConfig.set({ ...get(appConfig), ...patch });
     }),
@@ -81,9 +92,13 @@ const note = (id: string, extra: Record<string, unknown> = {}) =>
   }) as unknown as InboxItem;
 
 const item = (id: string) => get(stores.items)[id];
+const setSets = (sets: ColumnSet[]) =>
+  stores.storedColumnSets.set(Object.fromEntries(sets.map((s) => [s.id, s])));
+const storedSet = (id: string) => get(stores.storedColumnSets)[id];
 
 beforeEach(() => {
-  stores.appConfig.set({ columnSets: [pipeline, reading] });
+  stores.appConfig.set({});
+  setSets([pipeline, reading]);
   stores.collections.set({
     a: col('a', { boardSetId: 'pipe' }),
     b: col('b', { boardSetId: 'pipe' }),
@@ -116,7 +131,7 @@ describe('board actions', () => {
     await deleteColumn('pipe', 'build', 'idea');
     expect(item('x').boardColumns?.pipe).toBe('idea');
     expect(item('y').boardColumns?.pipe).toBe('idea');
-    const set = (get(stores.appConfig).columnSets as ColumnSet[])[0];
+    const set = storedSet('pipe');
     expect(set.columns.map((c) => c.id)).not.toContain('build');
     // The plan column follows its items.
     expect(get(stores.collections).b.planColumnId).toBe('idea');
@@ -163,7 +178,7 @@ describe('board actions', () => {
         { id: 'done', name: 'Done', color: '#000', done: true },
       ],
     };
-    stores.appConfig.set({ columnSets: [reading, shipped] });
+    setSets([reading, shipped]);
     stores.collections.set({ a: col('a', { boardSetId: 'read' }) });
     stores.items.set({
       open: note('open', {
@@ -256,9 +271,7 @@ describe('board actions', () => {
   });
 
   it('normalizes synced sets so Unsorted comes first', () => {
-    stores.appConfig.set({
-      columnSets: [{ ...reading, columns: [reading.columns[1]] }],
-    });
+    setSets([{ ...reading, columns: [reading.columns[1]] }]);
     expect(get(columnSets)[0].columns[0].id).toBe(BOARD_UNSORTED);
   });
 
@@ -277,18 +290,18 @@ describe('board actions', () => {
 
   it('never deletes Unsorted', async () => {
     await deleteColumn('pipe', BOARD_UNSORTED, 'idea');
-    const set = (get(stores.appConfig).columnSets as ColumnSet[])[0];
+    const set = storedSet('pipe');
     expect(set.columns[0].id).toBe(BOARD_UNSORTED);
   });
 
   it('keeps one done column, never Unsorted', async () => {
     await setDoneColumn('pipe', 'idea');
-    let set = (get(stores.appConfig).columnSets as ColumnSet[])[0];
+    let set = storedSet('pipe');
     expect(set.columns.filter((c) => c.done).map((c) => c.id)).toEqual([
       'idea',
     ]);
     await setDoneColumn('pipe', BOARD_UNSORTED);
-    set = (get(stores.appConfig).columnSets as ColumnSet[])[0];
+    set = storedSet('pipe');
     expect(set.columns.some((c) => c.done)).toBe(false);
   });
 
@@ -316,10 +329,41 @@ describe('board actions', () => {
     await deleteSet('pipe');
     expect(get(stores.collections).a.boardSetId).toBeUndefined();
     expect(item('x').boardColumns).toEqual({ pipe: 'build' });
-    const ids = (get(stores.appConfig).columnSets as ColumnSet[]).map(
-      (s) => s.id,
-    );
-    expect(ids).toEqual(['read']);
+    expect(Object.keys(get(stores.storedColumnSets))).toEqual(['read']);
+  });
+
+  it('shows boards not yet moved out of the config, a stored copy first', () => {
+    const legacy = { ...reading, name: 'Old reading' };
+    const old: ColumnSet = {
+      id: 'old',
+      name: 'Old',
+      columns: [],
+      createdAt: '',
+    };
+    stores.appConfig.set({ columnSets: [legacy, old] });
+    expect(get(columnSets).map((s) => s.name)).toEqual([
+      'Old',
+      'Pipeline',
+      'Reading list',
+    ]);
+    stores.appConfig.set({ columnSets: [legacy, old], columnSetsMoved: true });
+    expect(get(columnSets).map((s) => s.name)).toEqual([
+      'Pipeline',
+      'Reading list',
+    ]);
+  });
+
+  it('deleting a board not yet moved drops its old copy too', async () => {
+    const old: ColumnSet = {
+      id: 'old',
+      name: 'Old',
+      columns: [],
+      createdAt: '',
+    };
+    stores.appConfig.set({ columnSets: [old, pipeline] });
+    await deleteSet('old');
+    expect(get(stores.appConfig).columnSets).toEqual([pipeline]);
+    expect(get(columnSets).map((s) => s.id)).not.toContain('old');
   });
 
   it('marks a list off the plan with an optional plan column', async () => {

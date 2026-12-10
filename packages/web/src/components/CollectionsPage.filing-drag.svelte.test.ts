@@ -79,6 +79,7 @@ vi.mock('../lib/stores', async () => {
     archivedGroups: w([]),
     collectionItems: w({ [collection.id]: [todo] }),
     appConfig: w({ expandedCollections: [collection.id] }),
+    storedColumnSets: w({}),
     createCollection: vi.fn(),
     storeCollection: vi.fn(),
     deleteCollection: vi.fn(),

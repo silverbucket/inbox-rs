@@ -15,6 +15,9 @@ const { mockRs, mockInbox } = vi.hoisted(() => {
     getConfig: vi.fn().mockResolvedValue({}),
     getAllCollections: vi.fn().mockResolvedValue({}),
     getAllGroups: vi.fn().mockResolvedValue({}),
+    getAllColumnSets: vi.fn().mockResolvedValue({}),
+    storeColumnSet: vi.fn().mockResolvedValue(undefined),
+    removeColumnSet: vi.fn().mockResolvedValue(undefined),
     onChange: vi.fn(),
     store: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
@@ -65,6 +68,7 @@ import type {
   BookmarkItem,
   Collection,
   CollectionGroup,
+  ColumnSet,
   InboxItem,
 } from '@inbox-rs/rs-module';
 import { enrichBookmark } from './enrich';
@@ -91,6 +95,7 @@ import {
   groupCollections,
   groups,
   hiddenCollectionIds,
+  holdColumnSetMove,
   inactiveCollectionIds,
   items,
   keepTodoVisible,
@@ -122,6 +127,7 @@ import {
   spliceIntoOrder,
   storeArticleText,
   storeCollection,
+  storedColumnSets,
   storeGroup,
   storeItem,
   syncedThisSession,
@@ -2736,18 +2742,16 @@ describe('visibleTodos', () => {
       work: makeCollection('work', 'g1'),
     });
     groups.set({ g1: makeGroup('g1', ['movies', 'work']) });
-    appConfig.set({
-      columnSets: [
-        {
-          id: 'watch',
-          name: 'Watch list',
-          createdAt: '2026-01-01T00:00:00.000Z',
-          columns: [
-            { id: 'unsorted', name: 'Unsorted', color: '#888' },
-            { id: 'want', name: 'Want to watch', color: '#d97706' },
-          ],
-        },
-      ],
+    storedColumnSets.set({
+      watch: {
+        id: 'watch',
+        name: 'Watch list',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        columns: [
+          { id: 'unsorted', name: 'Unsorted', color: '#888' },
+          { id: 'want', name: 'Want to watch', color: '#d97706' },
+        ],
+      },
     });
 
     const shown = get(visibleTodos);
@@ -3955,6 +3959,88 @@ describe('syncedThisSession', () => {
     emitRsEvent('connected');
     emitRsEvent('disconnected');
     expect(get(syncedThisSession)).toBe(true);
+  });
+});
+
+describe('moving boards out of config/app', () => {
+  afterEach(() => {
+    emitRsEvent('disconnected');
+  });
+
+  it('copies them once this session has synced, so the list is the server one', async () => {
+    const board = { id: 's1', name: 'Movies', columns: [], createdAt: '' };
+    mockInbox.storeColumnSet.mockClear();
+    emitRsEvent('connected');
+    await vi.waitFor(() => expect(get(connected)).toBe(true));
+    appConfig.set({ columnSets: [board] });
+    await Promise.resolve();
+    expect(mockInbox.storeColumnSet).not.toHaveBeenCalled();
+
+    emitRsEvent('sync-done', { completed: true });
+    await vi.waitFor(() => expect(get(appConfig).columnSetsMoved).toBe(true));
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledTimes(1);
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledWith(board);
+    expect(get(storedColumnSets)).toEqual({ s1: board });
+    // The old list stays for older versions.
+    expect(get(appConfig).columnSets).toEqual([board]);
+  });
+
+  // The first board copy waits until the test lets it finish.
+  async function startMoveHeldOnFirstCopy(sets: ColumnSet[]) {
+    let finish!: () => void;
+    mockInbox.storeColumnSet.mockClear();
+    mockInbox.storeColumnSet.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    emitRsEvent('connected');
+    await vi.waitFor(() => expect(get(connected)).toBe(true));
+    appConfig.set({ columnSets: sets });
+    emitRsEvent('sync-done', { completed: true });
+    await vi.waitFor(() =>
+      expect(mockInbox.storeColumnSet).toHaveBeenCalledTimes(1),
+    );
+    return () => finish();
+  }
+
+  it('keeps a board another device saved while an earlier one was copied', async () => {
+    const a = { id: 'k-a', name: 'A', columns: [], createdAt: '' };
+    const b = { id: 'k-b', name: 'B', columns: [], createdAt: '' };
+    const finish = await startMoveHeldOnFirstCopy([a, b]);
+    const newer = { ...b, name: 'B, renamed elsewhere' };
+    emitModuleChange({ relativePath: 'boards/k-b', newValue: newer });
+    finish();
+    await vi.waitFor(() => expect(get(appConfig).columnSetsMoved).toBe(true));
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledTimes(1);
+    expect(get(storedColumnSets)['k-b']).toEqual(newer);
+  });
+
+  it('copies the newer version of a board that changed while it was copied', async () => {
+    const v1 = { id: 'r-a', name: 'Old', columns: [], createdAt: '' };
+    const finish = await startMoveHeldOnFirstCopy([v1]);
+    const v2 = { ...v1, name: 'New' };
+    appConfig.set({ columnSets: [v2] });
+    finish();
+    await vi.waitFor(() => expect(get(appConfig).columnSetsMoved).toBe(true));
+    expect(get(storedColumnSets)['r-a']).toEqual(v2);
+    expect(mockInbox.storeColumnSet).toHaveBeenLastCalledWith(v2);
+  });
+
+  it('pauses while an import replaces everything', async () => {
+    const a = { id: 'h-a', name: 'A', columns: [], createdAt: '' };
+    const b = { id: 'h-b', name: 'B', columns: [], createdAt: '' };
+    const finish = await startMoveHeldOnFirstCopy([a, b]);
+    const seen: unknown[] = [];
+    const held = holdColumnSetMove(async () => {
+      seen.push(mockInbox.storeColumnSet.mock.calls.length);
+      // What an import leaves: its own boards, already moved.
+      appConfig.set({ columnSets: [b], columnSetsMoved: true });
+    });
+    await Promise.resolve();
+    expect(seen).toEqual([]);
+    finish();
+    await held;
+    expect(seen).toEqual([1]);
+    expect(mockInbox.storeColumnSet).toHaveBeenCalledTimes(1);
   });
 });
 

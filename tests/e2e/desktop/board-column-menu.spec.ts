@@ -4,24 +4,13 @@
  * Asserted on the server, since the board is shared across devices.
  */
 
-import { ARMADIETTO_ORIGIN, type RsUser } from '../helpers/armadietto';
+import type { ColumnSet } from '@inbox-rs/rs-module';
+import { getInboxFolder, type RsUser } from '../helpers/armadietto';
 import { expect, test } from '../helpers/fixtures';
 import { seedRsSession } from '../helpers/pwa';
 
 async function serverSets(user: RsUser, token: string) {
-  const r = await fetch(
-    `${ARMADIETTO_ORIGIN}/storage/${user.username}/inbox/config/app`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  const config = r.ok
-    ? ((await r.json()) as {
-        columnSets?: Array<{
-          name: string;
-          columns: Array<{ name: string; done?: boolean }>;
-        }>;
-      })
-    : {};
-  return config.columnSets ?? [];
+  return getInboxFolder<ColumnSet>(user, token, 'boards');
 }
 
 test('a column is renamed and made the Finished column from its own menu', async ({

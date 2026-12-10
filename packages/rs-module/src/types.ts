@@ -319,10 +319,13 @@ export interface AppConfig {
    */
   todosView?: 'today' | 'horizon' | 'board' | 'calendar';
   /**
-   * Shared board columns, in the user's order. A collection opts in with
-   * `Collection.boardSetId`; collections on the same set can share a board.
+   * Where older versions kept boards. Boards now live in their own
+   * documents (`boards/<id>`); this copy is left for older versions and
+   * read once, to move its boards over (see `columnSetsMoved`).
    */
   columnSets?: ColumnSet[];
+  /** True once `columnSets` has been copied to `boards/`. */
+  columnSetsMoved?: boolean;
   /** How each collection is shown: collection id → view. Default: grid. */
   collectionViews?: Record<string, CollectionViewMode>;
 }

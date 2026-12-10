@@ -2,18 +2,24 @@
  * A board made on a device with an out-of-date copy of the settings
  * survives another device saving those settings first.
  *
- * The board is created while this device is offline; meanwhile "another
+ * The board is created while this device is offline, which also switches
+ * the collection to its Board view in `config/app`; meanwhile "another
  * device" saves `config/app` straight to the server. On reconnect the
  * server refuses this device's save (412) and remoteStorage hands back the
  * server's copy. Both edits must end up on the server and on screen.
  */
 
-import { ARMADIETTO_ORIGIN, type RsUser } from '../helpers/armadietto';
+import type { ColumnSet } from '@inbox-rs/rs-module';
+import {
+  ARMADIETTO_ORIGIN,
+  getInboxFolder,
+  type RsUser,
+} from '../helpers/armadietto';
 import { expect, test } from '../helpers/fixtures';
 import { seedRsSession } from '../helpers/pwa';
 
 type Config = Record<string, unknown> & {
-  columnSets?: Array<{ name: string }>;
+  collectionViews?: Record<string, string>;
 };
 
 function configUrl(user: RsUser) {
@@ -92,13 +98,15 @@ test('a board made offline survives another device saving settings first', async
     .poll(
       async () => {
         const c = await serverConfig(user, token);
+        const sets = await getInboxFolder<ColumnSet>(user, token, 'boards');
         return {
           todosView: c.todosView,
-          boards: (c.columnSets ?? []).map((s) => s.name),
+          views: Object.values(c.collectionViews ?? {}),
+          boards: sets.map((s) => s.name),
         };
       },
       { timeout: 45_000 },
     )
-    .toEqual({ todosView: 'calendar', boards: [setName] });
+    .toEqual({ todosView: 'calendar', views: ['board'], boards: [setName] });
   await expect(page.getByText('Tonight', { exact: true })).toBeVisible();
 });
