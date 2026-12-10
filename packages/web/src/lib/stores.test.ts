@@ -26,6 +26,7 @@ const { mockRs, mockInbox } = vi.hoisted(() => {
     removeGroup: vi.fn().mockResolvedValue(undefined),
     setConfig: vi.fn().mockResolvedValue(undefined),
     getUserSettings: vi.fn().mockResolvedValue(undefined),
+    setUserSettings: vi.fn().mockResolvedValue(undefined),
   };
   const mockRs = {
     access: { claim: vi.fn() },
@@ -178,6 +179,7 @@ function emitModuleChange(event: {
   origin?: string;
   newValue?: any;
   oldValue?: any;
+  lastCommonValue?: any;
 }) {
   if (onChangeHandler) onChangeHandler({ origin: 'remote', ...event });
 }
@@ -1531,6 +1533,22 @@ describe('per-item change handling', () => {
     });
 
     expect((get(userSettings) as any).theme).toBe('dark');
+  });
+
+  it('keeps a settings edit from a stale copy when another device saved first', () => {
+    emitModuleChange({
+      relativePath: 'config/user',
+      origin: 'conflict',
+      lastCommonValue: { theme: 'light' },
+      oldValue: { theme: 'dark' },
+      newValue: { theme: 'light', abbreviation: 'NJ' },
+    });
+
+    expect(get(userSettings)).toEqual({ theme: 'dark', abbreviation: 'NJ' });
+    expect(mockInbox.setUserSettings).toHaveBeenLastCalledWith({
+      theme: 'dark',
+      abbreviation: 'NJ',
+    });
   });
 
   it('ignores window-origin events (local writes already update stores)', () => {
