@@ -365,10 +365,12 @@
     box-shadow: 0 2px 5px color-mix(in srgb, var(--shadow) 25%, transparent);
     transition: border-color 0.15s, box-shadow 0.15s;
     position: relative;
+    isolation: isolate;
     cursor: pointer;
-    contain: layout style;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 180px;
+    /* Do not add `content-visibility: auto` here: cards live inside CSS
+       multi-column masonry grids (`column-count`), where swapping placeholder
+       intrinsic sizes for real heights while scrolling rebalances columns and
+       makes cards jump/glitch. Large grids already paginate with `use:inview`. */
   }
 
   @media (pointer: coarse) {
