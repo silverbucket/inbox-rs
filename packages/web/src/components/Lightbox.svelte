@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { portal } from '../lib/actions';
   import rs, { type RSWithModules } from '../lib/rs';
   import { getSharedUrl, saveSharedUrl, verifySharedUrl } from '../lib/shared-state';
 
@@ -400,6 +401,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="lightbox-overlay"
+  use:portal
   onclick={onOverlayClick}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}

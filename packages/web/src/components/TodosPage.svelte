@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { InboxItem } from '@inbox-rs/rs-module';
-  import { type DndEvent, dragHandleZone } from 'svelte-dnd-action';
+  import { type DndEvent, dragHandleZone, TRIGGERS } from 'svelte-dnd-action';
   import { flip } from 'svelte/animate';
   import { slide, fade } from 'svelte/transition';
   import { createDndLeaveGuard } from '../lib/dnd-leave-guard';
@@ -372,6 +372,14 @@
     e: CustomEvent<DndEvent<InboxItem & { id: string }>>,
   ) {
     if (leaveGuard.ignores(e.detail.info)) return;
+    if (e.detail.info.trigger === TRIGGERS.DRAG_STOPPED) {
+      dragging = false;
+      void reorderFade.end();
+      const { nextVisible, nextTail } = buildDndSlices();
+      dndVisible = nextVisible;
+      dndTail = nextTail;
+      return;
+    }
     dragging = true;
     reorderFade.start();
     dndVisible = { ...dndVisible, [section]: e.detail.items };

@@ -38,8 +38,17 @@ export interface RSDiscovery {
 /** Subset of the `fetch` API we use — narrow so it's easy to stub in tests. */
 type FetchLike = typeof fetch;
 
-/** Upper bound on any remoteStorage HTTP request so lie-fi never hangs. */
+/** Upper bound on metadata remoteStorage HTTP requests so lie-fi never hangs. */
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
+/** Upper bound on large binary PUT uploads (5 min) scaled by payload size. */
+const MAX_UPLOAD_TIMEOUT_MS = 300_000;
+
+function uploadTimeoutForBytes(byteLength: number): number {
+  // Base 15s + 1s per 64 KiB (~512 kbps floor), capped at 5 min, so large
+  // phone photos/audio finish on slow links while stalled uploads still abort.
+  const extraMs = Math.ceil(Math.max(0, byteLength) / (64 * 1024)) * 1_000;
+  return Math.min(MAX_UPLOAD_TIMEOUT_MS, DEFAULT_FETCH_TIMEOUT_MS + extraMs);
+}
 
 /**
  * Run `fetchImpl` with a bounded timeout via `AbortController`, respecting any
@@ -309,6 +318,7 @@ export class DirectRS {
     path: string,
     init: RequestInit,
     consume?: (response: Response) => Promise<T>,
+    timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
   ): Promise<T> {
     return fetchWithTimeout(
       this.fetchImpl,
@@ -316,6 +326,7 @@ export class DirectRS {
       this.url(path),
       init,
       consume,
+      timeoutMs,
     );
   }
 
@@ -396,11 +407,16 @@ export class DirectRS {
     data: ArrayBuffer,
     mimeType: string,
   ): Promise<void> {
-    const response = await this.request(path, {
-      method: 'PUT',
-      headers: { ...this.headers, 'Content-Type': mimeType },
-      body: data,
-    });
+    const response = await this.request(
+      path,
+      {
+        method: 'PUT',
+        headers: { ...this.headers, 'Content-Type': mimeType },
+        body: data,
+      },
+      undefined,
+      uploadTimeoutForBytes(data.byteLength),
+    );
     if (!response.ok) throw new Error(`Store file failed: ${response.status}`);
   }
 

@@ -88,12 +88,10 @@ export default defineConfig(({ command }) => ({
           'assets/transformers-*.js',
           'assets/MarkdownEditor-*.js',
           'assets/MarkdownEditor-*.css',
-          // Calendar linking and CalDAV settings need the network anyway, so
-          // their modals load on first use and are cached by sw.ts afterwards.
+          // Calendar linking needs the network anyway (it previews through
+          // the CalDAV relay), so its sheet loads on first use.
           'assets/LinkCalendarSheet-*.js',
           'assets/LinkCalendarSheet-*.css',
-          'assets/CalendarSettingsModal-*.js',
-          'assets/CalendarSettingsModal-*.css',
           // Extension/add-on download page is network-only and loads on demand.
           'assets/PluginsPage-*.js',
           'assets/PluginsPage-*.css',

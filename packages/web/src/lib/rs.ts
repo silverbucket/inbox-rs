@@ -4,7 +4,11 @@ import InboxModule, {
 } from '@inbox-rs/rs-module';
 import SharesModule from 'remotestorage-module-shares';
 import RemoteStorage from 'remotestoragejs';
-import { adaptiveTimeoutMs, fetchWithTimeout } from './network';
+import {
+  adaptiveTimeoutMs,
+  fetchWithTimeout,
+  readArrayBufferWithProgress,
+} from './network';
 import { beginOAuthAuthorization, guardOAuthCallback } from './oauth-state';
 import { serializeCacheWrites } from './rs-write-lock';
 
@@ -125,7 +129,7 @@ export async function fetchFileWithAuth(
       url,
       { headers: { Authorization: `Bearer ${token}` } },
       adaptiveTimeoutMs(15_000, 8_000),
-      async (resp) => {
+      async (resp, touch) => {
         if (!resp.ok) return null;
         const serverType = resp.headers.get('Content-Type') ?? '';
         const cleanType =
@@ -133,7 +137,7 @@ export async function fetchFileWithAuth(
           serverType.split(';')[0].trim() ||
           'application/octet-stream';
         const buffer = recoverLegacyBinaryStringEncoding(
-          await resp.arrayBuffer(),
+          await readArrayBufferWithProgress(resp, touch),
         );
         return URL.createObjectURL(new Blob([buffer], { type: cleanType }));
       },
@@ -157,9 +161,11 @@ export async function fetchFileText(path: string): Promise<string | null> {
       `${remote.href}/inbox/${encodedPath}`,
       { headers: { Authorization: `Bearer ${remote.token}` } },
       adaptiveTimeoutMs(15_000, 8_000),
-      async (resp) => {
+      async (resp, touch) => {
         if (!resp.ok) return null;
-        return new TextDecoder('utf-8').decode(await resp.arrayBuffer());
+        return new TextDecoder('utf-8').decode(
+          await readArrayBufferWithProgress(resp, touch),
+        );
       },
     );
   } catch {

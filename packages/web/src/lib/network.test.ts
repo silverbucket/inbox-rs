@@ -6,6 +6,7 @@ import {
   getEffectiveConnectionType,
   getNetworkQuality,
   isSaveDataEnabled,
+  readArrayBufferWithProgress,
 } from './network';
 
 function setConnection(
@@ -116,6 +117,45 @@ describe('fetchWithTimeout', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     await assertion;
     expect(capturedSignal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('extends the inactivity deadline as stream chunks arrive', async () => {
+    vi.useFakeTimers();
+    let emitChunk: ((chunk: Uint8Array | null) => void) | undefined;
+    const body = {
+      getReader: () => ({
+        read: () =>
+          new Promise<{ done: boolean; value?: Uint8Array }>((resolve) => {
+            emitChunk = (chunk) =>
+              resolve(chunk ? { done: false, value: chunk } : { done: true });
+          }),
+        releaseLock: () => {},
+      }),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, body } as unknown as Response),
+    );
+
+    const promise = fetchWithTimeout(
+      'https://example.com/large-stream',
+      undefined,
+      2_000,
+      (resp, touch) => readArrayBufferWithProgress(resp, touch),
+    );
+
+    // Three chunks spaced 1.5s apart exceed 2s total time, but each resets
+    // the 2s inactivity timer so the progressing download completes cleanly.
+    await vi.advanceTimersByTimeAsync(1_500);
+    emitChunk?.(new Uint8Array([1, 2]));
+    await vi.advanceTimersByTimeAsync(1_500);
+    emitChunk?.(new Uint8Array([3, 4]));
+    await vi.advanceTimersByTimeAsync(1_500);
+    emitChunk?.(null);
+
+    const buf = await promise;
+    expect(Array.from(new Uint8Array(buf))).toEqual([1, 2, 3, 4]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

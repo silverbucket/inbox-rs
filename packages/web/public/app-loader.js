@@ -11,6 +11,7 @@
   const MAX_HISTORY = 5;
   const MANIFEST_TIMEOUT_MS = 10000;
   const BACKGROUND_MANIFEST_TIMEOUT_MS = 8000;
+  const CACHED_FALLBACK_TIMEOUT_MS = 3000;
   const isCapture = location.pathname.startsWith('/capture');
   const LIE_FI_TIMEOUT_MS = isCapture ? 500 : 1500;
   const targetId = isCapture ? 'capture-app' : 'app';
@@ -304,6 +305,7 @@
   async function tryManifestCandidates(
     candidates,
     firstTimeoutMs = Number.POSITIVE_INFINITY,
+    restTimeoutMs = Number.POSITIVE_INFINITY,
   ) {
     const attempted = new Set();
     let lastError;
@@ -312,7 +314,7 @@
       const fingerprint = shellFingerprint(manifest);
       if (attempted.has(fingerprint)) continue;
       attempted.add(fingerprint);
-      const timeoutMs = isFirst ? firstTimeoutMs : Number.POSITIVE_INFINITY;
+      const timeoutMs = isFirst ? firstTimeoutMs : restTimeoutMs;
       isFirst = false;
       try {
         await loadManifest(manifest, timeoutMs);
@@ -327,10 +329,16 @@
     return false;
   }
 
-  async function bootFromHistoryThenNetwork(history, getNetworkManifest) {
+  async function bootFromHistoryThenNetwork(
+    history,
+    getNetworkManifest,
+    historyTimeoutMs = Number.POSITIVE_INFINITY,
+  ) {
     let historyError;
     try {
-      if (await tryManifestCandidates(history)) {
+      if (
+        await tryManifestCandidates(history, historyTimeoutMs, historyTimeoutMs)
+      ) {
         return true;
       }
     } catch (error) {
@@ -390,7 +398,13 @@
         if (lieFiTimer !== null) clearTimeout(lieFiTimer);
 
         if (raceResult === RACE_TIMEOUT) {
-          if (await bootFromHistoryThenNetwork(history, () => networkPromise)) {
+          if (
+            await bootFromHistoryThenNetwork(
+              history,
+              () => networkPromise,
+              CACHED_FALLBACK_TIMEOUT_MS,
+            )
+          ) {
             return;
           }
           throw new Error('No application release is available');

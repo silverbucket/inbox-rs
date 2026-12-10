@@ -323,29 +323,49 @@
     // and article-copy machinery stay out of the critical startup chunk.
     let destroyed = false;
     let stopArticleCatchUp: (() => void) | undefined;
+    let calendarSyncState: 'idle' | 'loading' | 'started' = 'idle';
+    let articleCatchUpState: 'idle' | 'loading' | 'started' = 'idle';
 
     const startBackgroundTasks = () => {
       if (destroyed) return;
       // Two-way sync for calendars opted in under Settings → Calendars.
-      void import('./lib/calendar-sync')
-        .then(({ initCalendarSync }) => {
-          if (!destroyed) initCalendarSync();
-        })
-        .catch((error) => {
-          console.error('Failed to start calendar sync', error);
-        });
+      if (calendarSyncState === 'idle') {
+        calendarSyncState = 'loading';
+        void import('./lib/calendar-sync')
+          .then(({ initCalendarSync }) => {
+            if (destroyed) return;
+            calendarSyncState = 'started';
+            initCalendarSync();
+          })
+          .catch((error) => {
+            calendarSyncState = 'idle';
+            console.error('Failed to start calendar sync', error);
+          });
+      }
 
       // Links that arrive without their article (shared from a phone, saved
       // by the extension's right-click menu) get it while the app is open.
-      void import('./lib/article-copy')
-        .then(({ startArticleCatchUp }) => {
-          if (destroyed) return;
-          stopArticleCatchUp = startArticleCatchUp();
-        })
-        .catch((error) => {
-          console.error('Failed to start article catch-up', error);
-        });
+      if (articleCatchUpState === 'idle') {
+        articleCatchUpState = 'loading';
+        void import('./lib/article-copy')
+          .then(({ startArticleCatchUp }) => {
+            if (destroyed) return;
+            articleCatchUpState = 'started';
+            stopArticleCatchUp = startArticleCatchUp();
+          })
+          .catch((error) => {
+            articleCatchUpState = 'idle';
+            console.error('Failed to start article catch-up', error);
+          });
+      }
     };
+
+    const retryBackgroundTasks = () => {
+      if (calendarSyncState === 'idle' || articleCatchUpState === 'idle') {
+        startBackgroundTasks();
+      }
+    };
+    window.addEventListener('online', retryBackgroundTasks);
 
     const win = window as Window & {
       requestIdleCallback?: (
@@ -368,6 +388,7 @@
       destroyed = true;
       if (idleHandle !== undefined) win.cancelIdleCallback?.(idleHandle);
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      window.removeEventListener('online', retryBackgroundTasks);
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', handlePopState);
       stopArticleCatchUp?.();

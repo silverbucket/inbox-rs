@@ -59,7 +59,7 @@ export function getNetworkQuality(): NetworkQuality {
 
 /**
  * Pick a request timeout adapted to the current connection quality.
- * Uses a shorter timeout on slow/offline connections so stalled lie-fi
+ * Uses a shorter stall timeout on slow/offline connections so hung lie-fi
  * requests fail over to local cache promptly rather than hanging the UI.
  */
 export function adaptiveTimeoutMs(fastMs: number, slowMs: number): number {
@@ -67,9 +67,50 @@ export function adaptiveTimeoutMs(fastMs: number, slowMs: number): number {
 }
 
 /**
+ * Read a `Response` body as an `ArrayBuffer` while invoking `onProgress` on
+ * every received stream chunk so callers can maintain an inactivity deadline
+ * without aborting large downloads that are actively making progress.
+ */
+export async function readArrayBufferWithProgress(
+  response: Response,
+  onProgress: () => void,
+): Promise<ArrayBuffer> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    return await response.arrayBuffer();
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        onProgress();
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
+}
+
+/**
  * `fetch` wrapper that keeps an `AbortController` deadline active across both
- * the response headers and an optional `consume` body reader, combining any
+ * response headers and an optional `consume` body reader, combining any
  * caller-supplied `init?.signal` cleanly and clearing its timer in `finally`.
+ *
+ * Callers reading streamed payloads can call the `touch()` callback passed to
+ * `consume(response, touch)` on each chunk to treat `timeoutMs` as an
+ * inactivity/stall deadline rather than a hard wall-clock cap on large transfers.
  */
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
@@ -80,13 +121,13 @@ export async function fetchWithTimeout<T>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   timeoutMs: number,
-  consume: (response: Response) => Promise<T>,
+  consume: (response: Response, touch: () => void) => Promise<T>,
 ): Promise<T>;
 export async function fetchWithTimeout<T = Response>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   timeoutMs: number,
-  consume?: (response: Response) => Promise<T>,
+  consume?: (response: Response, touch: () => void) => Promise<T>,
 ): Promise<T | Response> {
   const controller = new AbortController();
   const externalSignal = init?.signal ?? undefined;
@@ -104,6 +145,7 @@ export async function fetchWithTimeout<T = Response>(
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
   let rejectTimeout: ((err: DOMException) => void) | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     rejectTimeout = reject;
@@ -112,6 +154,7 @@ export async function fetchWithTimeout<T = Response>(
   timeoutPromise.catch(() => {});
 
   const triggerTimeout = () => {
+    if (settled) return;
     const err = new DOMException(
       `Request timed out after ${timeoutMs}ms`,
       'TimeoutError',
@@ -120,22 +163,28 @@ export async function fetchWithTimeout<T = Response>(
     rejectTimeout?.(err);
   };
 
-  if (Number.isFinite(timeoutMs)) {
+  const resetTimer = () => {
+    if (settled || !Number.isFinite(timeoutMs)) return;
+    if (timer !== undefined) clearTimeout(timer);
     if (timeoutMs <= 0) {
       triggerTimeout();
     } else {
       timer = setTimeout(triggerTimeout, timeoutMs);
     }
-  }
+  };
+
+  resetTimer();
 
   try {
     const work = (async () => {
       const resp = await fetch(input, { ...init, signal: controller.signal });
-      return consume ? await consume(resp) : resp;
+      resetTimer();
+      return consume ? await consume(resp, resetTimer) : resp;
     })();
     work.catch(() => {});
     return await Promise.race([work, timeoutPromise]);
   } finally {
+    settled = true;
     if (timer !== undefined) clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
