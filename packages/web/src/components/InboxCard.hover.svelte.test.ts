@@ -33,16 +33,21 @@ function bookmark(overrides: Partial<BookmarkItem> = {}): BookmarkItem {
   };
 }
 
-/** Collect stylesheet rules whose selector passes `matcher`. */
+/** Collect stylesheet rules (including nested @media/@container rules) whose selector passes `matcher`. */
 function findCssRules(matcher: (selector: string) => boolean): CSSStyleRule[] {
   const rules: CSSStyleRule[] = [];
+  const visit = (list: CSSRuleList) => {
+    for (const rule of Array.from(list)) {
+      if (rule instanceof CSSStyleRule && matcher(rule.selectorText)) {
+        rules.push(rule);
+      } else if ('cssRules' in rule && rule.cssRules) {
+        visit(rule.cssRules as CSSRuleList);
+      }
+    }
+  };
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      for (const rule of Array.from(sheet.cssRules)) {
-        if (rule instanceof CSSStyleRule && matcher(rule.selectorText)) {
-          rules.push(rule);
-        }
-      }
+      visit(sheet.cssRules);
     } catch {
       // Cross-origin or otherwise inaccessible sheets are ignored.
     }
@@ -155,5 +160,24 @@ describe('InboxCard hover styling', () => {
     ).find((rule) => rule.style.getPropertyValue('outline'));
     expect(pinFocus).toBeDefined();
     expect(pinFocus?.style.getPropertyValue('outline')).toContain('2px solid');
+  });
+
+  it('does not use content-visibility: auto on masonry cards (causes column jumps on scroll)', () => {
+    component = mount(InboxCard, {
+      target: host,
+      props: { item: bookmark(), onselect: () => {} },
+    });
+    flushSync();
+
+    const cardRules = findCssRules((selector) =>
+      /\.card(?![-\w])/.test(selector.trim()),
+    );
+    expect(cardRules.length).toBeGreaterThan(0);
+
+    for (const rule of cardRules) {
+      expect(rule.style.getPropertyValue('content-visibility')).not.toBe(
+        'auto',
+      );
+    }
   });
 });
