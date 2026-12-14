@@ -741,4 +741,74 @@ describe('savePageText', () => {
     ).resolves.toBe(1200);
     expect(puts()).toEqual([]);
   });
+
+  it('keeps an edit made while the text was uploading', async () => {
+    let reads = 0;
+    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' || init?.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      reads += 1;
+      const body =
+        reads === 1
+          ? bookmark
+          : {
+              ...bookmark,
+              title: 'Renamed while uploading',
+              collectionId: 'c1',
+              tags: ['later'],
+            };
+      return { ok: true, status: 200, json: async () => body };
+    });
+
+    const words = await savePageText({
+      rs: makeRS(),
+      bookmark,
+      readText: async () => text,
+      savedAt,
+    });
+
+    expect(words).toBe(80);
+    const item = puts().find((put) => put.path === 'items/test-uuid');
+    const stored = JSON.parse(item?.init.body);
+    expect(stored).toMatchObject({
+      title: 'Renamed while uploading',
+      collectionId: 'c1',
+      tags: ['later'],
+      articlePath: 'files/test-uuid.article.md',
+      articleWords: 80,
+    });
+    expect(stored).not.toHaveProperty('articleChecked');
+  });
+
+  it('does not restore a bookmark deleted while the text was uploading', async () => {
+    let reads = 0;
+    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' || init?.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      reads += 1;
+      return reads === 1
+        ? { ok: true, status: 200, json: async () => bookmark }
+        : { ok: false, status: 404 };
+    });
+
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => text,
+        savedAt,
+      }),
+    ).rejects.toThrow('changed');
+
+    const written = puts();
+    expect(written.map((put) => put.path)).toEqual([
+      'files/test-uuid.article.md',
+    ]);
+    const deleted = mockFetch.mock.calls.filter(
+      ([, init]) => init?.method === 'DELETE',
+    );
+    expect(String(deleted[0]?.[0])).toContain('files/test-uuid.article.md');
+  });
 });
