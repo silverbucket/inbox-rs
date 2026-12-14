@@ -420,6 +420,17 @@ export class DirectRS {
     if (!response.ok) throw new Error(`Store file failed: ${response.status}`);
   }
 
+  /** DELETE `inbox/<path>`. A missing file is already what was asked for. */
+  async deleteFile(path: string): Promise<void> {
+    const response = await this.request(path, {
+      method: 'DELETE',
+      headers: this.headers,
+    });
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Delete file failed: ${response.status}`);
+    }
+  }
+
   /**
    * Store an inbox item. If `fileData` is provided and the item declares a
    * `filePath`/`mimeType`, the file is uploaded first, then the item metadata.

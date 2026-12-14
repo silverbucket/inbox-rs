@@ -598,6 +598,40 @@ describe('DirectRS', () => {
     });
   });
 
+  describe('deleteFile', () => {
+    it('DELETEs the path and treats a missing file as gone', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValueOnce(emptyResponse({ status: 204 }))
+        .mockResolvedValueOnce(emptyResponse({ ok: false, status: 404 }));
+      const rs = new DirectRS(config, fetchImpl);
+
+      await rs.deleteFile('files/abc.article.md');
+      await rs.deleteFile('files/missing.article.md');
+
+      expect(fetchImpl).toHaveBeenNthCalledWith(
+        1,
+        'https://storage.example.com/storage/alice/inbox/files/abc.article.md',
+        expect.objectContaining({
+          method: 'DELETE',
+          headers: expect.objectContaining({ Authorization: 'Bearer tok' }),
+        }),
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it('throws when the server refuses the delete', async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValue(emptyResponse({ ok: false, status: 500 }));
+      const rs = new DirectRS(config, fetchImpl);
+
+      await expect(rs.deleteFile('files/x.md')).rejects.toThrow(
+        'Delete file failed: 500',
+      );
+    });
+  });
+
   describe('store', () => {
     it('PUTs only the metadata when no fileData is supplied', async () => {
       const fetchImpl = vi.fn().mockResolvedValue(emptyResponse());
