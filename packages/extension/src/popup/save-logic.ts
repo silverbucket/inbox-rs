@@ -290,8 +290,10 @@ export interface SavePageTextParams {
  * asked for it after the page was turned down as an article. Returns how
  * many words the bookmark's copy has, 0 when the page has no text to keep.
  *
- * The bookmark is read back first: the web app may have changed it since
- * the save, and a bookmark deleted there must not come back.
+ * The bookmark is read before the upload and again after it. Reading the
+ * page and storing its text takes long enough for another device to edit
+ * or delete the bookmark, and the write must land on that later copy. A
+ * bookmark deleted meanwhile must not come back.
  */
 export async function savePageText(
   params: SavePageTextParams,
@@ -299,16 +301,38 @@ export async function savePageText(
   const { rs, bookmark, readText, savedAt } = params;
   const extracted = await readText();
   if (!extracted) return 0;
-  const current = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
-  if (current?.type !== 'bookmark' || current.url !== bookmark.url) {
+  const before = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
+  if (before?.type !== 'bookmark' || before.url !== bookmark.url) {
     throw new Error('This bookmark has changed since it was saved');
   }
   // Another client got there first: its copy stands.
-  if (current.articlePath) return current.articleWords ?? extracted.words;
+  if (before.articlePath) return before.articleWords ?? extracted.words;
   const copy = await storeArticleCopy(rs, bookmark.id, extracted, savedAt);
+  const current = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
+  if (current?.type !== 'bookmark' || current.url !== bookmark.url) {
+    // Article paths use the bookmark id, so a new URL can reuse this file.
+    if (current?.articlePath !== copy.articlePath) {
+      await discardUploadedCopy(rs, copy.articlePath);
+    }
+    throw new Error('This bookmark has changed since it was saved');
+  }
+  if (current.articlePath) return current.articleWords ?? extracted.words;
   const { articleChecked: _checked, ...rest } = current;
   await rs.store({ ...rest, ...copy });
   return extracted.words;
+}
+
+/** The text was stored, then the bookmark was no longer there to point at it. */
+async function discardUploadedCopy(
+  rs: DirectRS,
+  path: string | undefined,
+): Promise<void> {
+  if (!path) return;
+  try {
+    await rs.deleteFile(path);
+  } catch {
+    // A leftover file is invisible. Writing the bookmark back is not.
+  }
 }
 
 /** Markdown blockquote of `text`, every line prefixed. */
