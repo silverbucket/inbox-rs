@@ -19,7 +19,6 @@ import {
   applyStoredCalendarAccounts,
   attachCalendarAccountBackend,
 } from './calendar-accounts';
-import { listCardDraftIds } from './card-draft';
 import { replayCardDrafts } from './card-draft-recovery';
 import { cleanForStorage } from './clean-for-storage';
 import { pinItemsFirst } from './collection-todos';
@@ -85,9 +84,10 @@ function clearBlobLoadFailed(filePath: string) {
 }
 
 export const connected = writable(false);
+let awaitingSessionReconnect = hasStoredSession();
 // The cap also bounds the wait for a first sync on a device with no cache.
 const startup = createRestoring({
-  sessionPending: hasStoredSession(),
+  sessionPending: awaitingSessionReconnect,
   timeoutMs: 8000,
 });
 /**
@@ -96,13 +96,11 @@ const startup = createRestoring({
  * it so a returning user doesn't flash first-run.
  */
 export const restoring = startup.restoring;
-/** True until a stored session connects, fails, or is signed out. */
-let awaitingSessionReconnect = hasStoredSession();
 rs.on('not-connected', () => {
   awaitingSessionReconnect = false;
   startup.sessionSettled();
   // Cached load skipped recovery while a reconnect was still expected.
-  void replayPendingCardDrafts();
+  queueMicrotask(() => void replayPendingCardDrafts());
 });
 export const syncing = writable(false);
 /**
@@ -399,50 +397,21 @@ async function loadItems() {
 // loadItems, where a concurrent getAll() could read the pre-write cache and
 // then merge that stale snapshot over the replayed item in the store.
 let draftReplay: Promise<void> | null = null;
-const DRAFT_REPLAY_SYNC_WAIT_MS = 8000;
-
-/**
- * Wait until a connected session has finished its first sync, so recovery
- * builds on the server's copy of each card rather than a stale cache.
- * Resolves anyway after a timeout, or if the account disconnects.
- */
-function waitForDraftReplaySync(): Promise<void> {
-  if (!get(connected) || get(syncedThisSession)) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    let stopConnected = () => {};
-    let stopSynced = () => {};
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      stopConnected();
-      stopSynced();
-      resolve();
-    };
-    const timer = setTimeout(finish, DRAFT_REPLAY_SYNC_WAIT_MS);
-    stopConnected = connected.subscribe((isConnected) => {
-      if (!isConnected) finish();
-    });
-    stopSynced = syncedThisSession.subscribe((synced) => {
-      if (synced) finish();
-    });
-  });
-}
-
 function replayPendingCardDrafts(): Promise<void> {
-  if (typeof localStorage === 'undefined') return Promise.resolve();
+  // A slow or interrupted sync still leaves us with stale cards. Whichever
+  // finishes last (the load or the first complete sync) starts recovery.
+  if (
+    typeof localStorage === 'undefined' ||
+    inFlightLoad ||
+    awaitingSessionReconnect ||
+    !get(syncedThisSession)
+  )
+    return Promise.resolve();
   if (draftReplay) return draftReplay;
-  draftReplay = (async () => {
-    if (listCardDraftIds(localStorage).length === 0) return;
-    // A stored session reconnects after the cached load. Replaying then
-    // would write against yesterday's card and drop the draft before the
-    // server's newer copy arrives.
-    if (!get(connected) && awaitingSessionReconnect) return;
-    await waitForDraftReplaySync();
-    flushPendingItemChanges();
-    await replayCardDrafts(get(items), localStorage, (item) => storeItem(item));
-  })()
+  flushPendingItemChanges();
+  draftReplay = replayCardDrafts(get(items), localStorage, (item) =>
+    storeItem(item),
+  )
     .then(() => undefined)
     .catch((e) => console.error('[inbox] card draft replay failed:', e))
     .finally(() => {
@@ -659,10 +628,14 @@ rs.on('wire-done', () => {
 });
 rs.on('sync-done', (event: unknown) => {
   // A sync that was cut short has not delivered everything.
-  if ((event as { completed?: boolean } | undefined)?.completed !== false) {
-    syncedThisSession.set(true);
-  }
   flushPendingItemChanges();
+  if (
+    !get(syncedThisSession) &&
+    (event as { completed?: boolean } | undefined)?.completed !== false
+  ) {
+    syncedThisSession.set(true);
+    void replayPendingCardDrafts();
+  }
   if (awaitingFirstSync) {
     awaitingFirstSync = false;
     startup.sessionSettled();

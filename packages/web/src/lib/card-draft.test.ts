@@ -9,7 +9,6 @@ import {
   draftsEqual,
   mergeExternalCardDraft,
   readCardDraft,
-  readCardDraftBaseline,
   writeCardDraft,
 } from './card-draft';
 
@@ -31,8 +30,7 @@ describe('card drafts', () => {
     draft.body = 'Recovered body';
     writeCardDraft(draft, localStorage);
 
-    expect(readCardDraft(note, localStorage)).toEqual(draft);
-    expect(readCardDraftBaseline(note, localStorage)).toBeNull();
+    expect(readCardDraft(note, localStorage)).toEqual({ draft });
     clearCardDraft(note.id, localStorage);
     expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull();
   });
@@ -42,8 +40,7 @@ describe('card drafts', () => {
     const draft = { ...baseline, title: 'Edited title' };
     writeCardDraft(draft, localStorage, baseline);
 
-    expect(readCardDraft(note, localStorage)).toEqual(draft);
-    expect(readCardDraftBaseline(note, localStorage)).toEqual(baseline);
+    expect(readCardDraft(note, localStorage)).toEqual({ draft, baseline });
   });
 
   it('ignores malformed and mismatched drafts', () => {

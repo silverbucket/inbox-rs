@@ -7,7 +7,6 @@ import {
   draftsEqual,
   listCardDraftIds,
   readCardDraft,
-  readCardDraftBaseline,
 } from './card-draft';
 
 /**
@@ -41,18 +40,13 @@ export async function replayCardDrafts(
   for (const id of listCardDraftIds(storage)) {
     const item = items[id];
     if (!item) continue;
-    const draft = readCardDraft(item, storage);
-    if (!draft) {
+    const recovered = readCardDraft(item, storage);
+    if (!recovered) {
       // Malformed or for a different card shape — nothing recoverable.
       clearCardDraft(id, storage);
       continue;
     }
-    if (draftsEqual(draft, createCardDraft(item))) {
-      // Already persisted; the clear just lost the race with the unload.
-      clearCardDraft(id, storage);
-      continue;
-    }
-    const baseline = readCardDraftBaseline(item, storage);
+    const { draft, baseline } = recovered;
     const next = baseline
       ? applyCardEdits(item, draft, baseline)
       : applyCardDraft(item, draft);

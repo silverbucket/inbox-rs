@@ -125,7 +125,7 @@ function isCardDraft(
   );
 }
 
-function parseStoredDraft(
+export function readCardDraft(
   item: InboxItem,
   storage: Pick<Storage, 'getItem'>,
 ): { draft: CardDraft; baseline?: CardDraft } | null {
@@ -140,25 +140,6 @@ function parseStoredDraft(
   } catch {
     return null;
   }
-}
-
-export function readCardDraft(
-  item: InboxItem,
-  storage: Pick<Storage, 'getItem'>,
-): CardDraft | null {
-  return parseStoredDraft(item, storage)?.draft ?? null;
-}
-
-/**
- * The card as it stood when this draft's edits began. Recovery uses it to
- * tell the user's typing from a field another device changed meanwhile.
- * Missing on drafts written before the baseline was stored.
- */
-export function readCardDraftBaseline(
-  item: InboxItem,
-  storage: Pick<Storage, 'getItem'>,
-): CardDraft | null {
-  return parseStoredDraft(item, storage)?.baseline ?? null;
 }
 
 export function writeCardDraft(

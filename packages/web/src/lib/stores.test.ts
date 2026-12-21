@@ -2,6 +2,7 @@
 
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cardDraftKey, createCardDraft, writeCardDraft } from './card-draft';
 
 // Mock the RS module to prevent RemoteStorage initialization side effects
 const { mockFetchFileBlobUrl } = vi.hoisted(() => {
@@ -3942,6 +3943,37 @@ describe('updateUserSettings', () => {
 describe('syncedThisSession', () => {
   afterEach(() => {
     emitRsEvent('disconnected');
+  });
+
+  it('recovers a title only after a complete sync delivers the newer body', async () => {
+    const note = {
+      id: 'replay',
+      type: 'note' as const,
+      title: 'Old',
+      body: 'Cached',
+      createdAt: '2026-08-01T10:00:00.000Z',
+    };
+    const baseline = createCardDraft(note);
+    writeCardDraft({ ...baseline, title: 'Typed' }, localStorage, baseline);
+    mockInbox.getAll.mockResolvedValueOnce({ replay: note });
+    mockInbox.store.mockClear();
+    await rsHandlers.connected();
+    emitRsEvent('sync-done', { completed: false });
+    expect(mockInbox.store).not.toHaveBeenCalled();
+    expect(localStorage.getItem(cardDraftKey(note.id))).not.toBeNull();
+
+    emitModuleChange({
+      relativePath: 'items/replay',
+      newValue: { ...note, body: 'Remote' },
+    });
+    emitRsEvent('sync-done', { completed: true });
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull(),
+    );
+    expect(get(items)[note.id]).toMatchObject({
+      title: 'Typed',
+      body: 'Remote',
+    });
   });
 
   it('is false from connecting until a sync has finished', () => {

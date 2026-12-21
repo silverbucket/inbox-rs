@@ -10,7 +10,6 @@
     draftsEqual,
     mergeExternalCardDraft,
     readCardDraft,
-    readCardDraftBaseline,
     writeCardDraft,
     type CardDraft,
   } from '../lib/card-draft';
@@ -72,17 +71,14 @@
   // the save on destroy must not depend on it.
   let currentItem = initialItem;
   const recovered = readCardDraft(initialItem, localStorage);
-  const recoveredBaseline = recovered
-    ? readCardDraftBaseline(initialItem, localStorage)
-    : null;
-  let draft = $state(recovered ?? createCardDraft(initialItem));
+  let draft = $state(recovered?.draft ?? createCardDraft(initialItem));
   // The baseline is the card as it stood when these edits began, not the
   // copy on screen now: another device may have changed a field this draft
   // never touched, and treating today's card as the baseline would write
   // the draft's older value back over that change.
   let syncedDraft = $state<CardDraft>(
     untrack(() =>
-      structuredClone(recoveredBaseline ?? createCardDraft(initialItem)),
+      structuredClone(recovered?.baseline ?? createCardDraft(initialItem)),
     ),
   );
   let revision = recovered ? 1 : 0;
