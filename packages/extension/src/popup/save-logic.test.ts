@@ -781,6 +781,31 @@ describe('savePageText', () => {
     expect(stored).not.toHaveProperty('articleChecked');
   });
 
+  it('keeps the file referenced by a replacement page saved during upload', async () => {
+    const replacement = {
+      ...bookmark,
+      url: 'https://example.com/new',
+      articlePath: 'files/test-uuid.article.md',
+    };
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => bookmark })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => replacement });
+
+    await expect(
+      savePageText({
+        rs: makeRS(),
+        bookmark,
+        readText: async () => text,
+        savedAt,
+      }),
+    ).rejects.toThrow('changed');
+
+    expect(
+      mockFetch.mock.calls.map(([, init]) => init?.method ?? 'GET'),
+    ).toEqual(['GET', 'PUT', 'GET']);
+  });
+
   it('does not restore a bookmark deleted while the text was uploading', async () => {
     let reads = 0;
     mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {

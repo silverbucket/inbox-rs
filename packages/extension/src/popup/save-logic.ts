@@ -302,28 +302,24 @@ export async function savePageText(
   const extracted = await readText();
   if (!extracted) return 0;
   const before = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
-  if (!sameSavedBookmark(before, bookmark)) {
+  if (before?.type !== 'bookmark' || before.url !== bookmark.url) {
     throw new Error('This bookmark has changed since it was saved');
   }
   // Another client got there first: its copy stands.
   if (before.articlePath) return before.articleWords ?? extracted.words;
   const copy = await storeArticleCopy(rs, bookmark.id, extracted, savedAt);
   const current = await rs.getObject<BookmarkItem>(`items/${bookmark.id}`);
-  if (!sameSavedBookmark(current, bookmark)) {
-    await discardUploadedCopy(rs, copy.articlePath);
+  if (current?.type !== 'bookmark' || current.url !== bookmark.url) {
+    // Article paths use the bookmark id, so a new URL can reuse this file.
+    if (current?.articlePath !== copy.articlePath) {
+      await discardUploadedCopy(rs, copy.articlePath);
+    }
     throw new Error('This bookmark has changed since it was saved');
   }
   if (current.articlePath) return current.articleWords ?? extracted.words;
   const { articleChecked: _checked, ...rest } = current;
   await rs.store({ ...rest, ...copy });
   return extracted.words;
-}
-
-function sameSavedBookmark(
-  current: BookmarkItem | undefined,
-  bookmark: BookmarkItem,
-): current is BookmarkItem {
-  return current?.type === 'bookmark' && current.url === bookmark.url;
 }
 
 /** The text was stored, then the bookmark was no longer there to point at it. */
