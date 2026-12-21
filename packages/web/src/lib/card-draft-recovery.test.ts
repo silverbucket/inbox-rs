@@ -71,6 +71,28 @@ describe('replayCardDrafts', () => {
     expect(localStorage.getItem(cardDraftKey(other.id))).toBeNull();
   });
 
+  it('keeps a field another device changed when replaying a leftover draft', async () => {
+    const baseline = createCardDraft(note);
+    const draft = { ...baseline, title: 'Typed on this device' };
+    writeCardDraft(draft, localStorage, baseline);
+    const store = vi.fn().mockResolvedValue(undefined);
+    const elsewhere = { ...note, body: 'Rewritten on another device' };
+
+    const written = await replayCardDrafts(
+      { [note.id]: elsewhere },
+      localStorage,
+      store,
+    );
+
+    expect(written).toBe(1);
+    expect(store).toHaveBeenCalledWith({
+      ...elsewhere,
+      title: 'Typed on this device',
+      description: undefined,
+    });
+    expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull();
+  });
+
   it('keeps the draft when the write fails so the editor can retry it', async () => {
     const draft = createCardDraft(note);
     draft.body = 'Do not lose me';

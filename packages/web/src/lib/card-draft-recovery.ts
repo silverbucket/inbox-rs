@@ -1,11 +1,13 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
 import {
   applyCardDraft,
+  applyCardEdits,
   clearCardDraft,
   createCardDraft,
   draftsEqual,
   listCardDraftIds,
   readCardDraft,
+  readCardDraftBaseline,
 } from './card-draft';
 
 /**
@@ -21,6 +23,12 @@ import {
  * Drafts for items that aren't loaded are left alone: the item may simply
  * not be in this load (cached mode before connect), and the editor will
  * still restore the draft if the card is opened later.
+ *
+ * A draft records the card as it stood when editing began. Recovery writes
+ * only the fields the user changed since then, so a title typed on this
+ * device does not put an older body back over a newer one from another
+ * device. Drafts written before that baseline was stored still apply every
+ * field, matching the previous recovery.
  *
  * Resolves to the number of drafts written to storage.
  */
@@ -44,8 +52,17 @@ export async function replayCardDrafts(
       clearCardDraft(id, storage);
       continue;
     }
+    const baseline = readCardDraftBaseline(item, storage);
+    const next = baseline
+      ? applyCardEdits(item, draft, baseline)
+      : applyCardDraft(item, draft);
+    if (draftsEqual(createCardDraft(next), createCardDraft(item))) {
+      // The stored card already has every field this draft would change.
+      clearCardDraft(id, storage);
+      continue;
+    }
     try {
-      await store(applyCardDraft(item, draft));
+      await store(next);
       clearCardDraft(id, storage);
       written += 1;
     } catch (error) {

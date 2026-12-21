@@ -9,6 +9,7 @@ import {
   draftsEqual,
   mergeExternalCardDraft,
   readCardDraft,
+  readCardDraftBaseline,
   writeCardDraft,
 } from './card-draft';
 
@@ -31,8 +32,18 @@ describe('card drafts', () => {
     writeCardDraft(draft, localStorage);
 
     expect(readCardDraft(note, localStorage)).toEqual(draft);
+    expect(readCardDraftBaseline(note, localStorage)).toBeNull();
     clearCardDraft(note.id, localStorage);
     expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull();
+  });
+
+  it('stores the baseline the edits were measured against', () => {
+    const baseline = createCardDraft(note);
+    const draft = { ...baseline, title: 'Edited title' };
+    writeCardDraft(draft, localStorage, baseline);
+
+    expect(readCardDraft(note, localStorage)).toEqual(draft);
+    expect(readCardDraftBaseline(note, localStorage)).toEqual(baseline);
   });
 
   it('ignores malformed and mismatched drafts', () => {

@@ -19,6 +19,7 @@ import {
   applyStoredCalendarAccounts,
   attachCalendarAccountBackend,
 } from './calendar-accounts';
+import { listCardDraftIds } from './card-draft';
 import { replayCardDrafts } from './card-draft-recovery';
 import { cleanForStorage } from './clean-for-storage';
 import { pinItemsFirst } from './collection-todos';
@@ -95,7 +96,14 @@ const startup = createRestoring({
  * it so a returning user doesn't flash first-run.
  */
 export const restoring = startup.restoring;
-rs.on('not-connected', startup.sessionSettled);
+/** True until a stored session connects, fails, or is signed out. */
+let awaitingSessionReconnect = hasStoredSession();
+rs.on('not-connected', () => {
+  awaitingSessionReconnect = false;
+  startup.sessionSettled();
+  // Cached load skipped recovery while a reconnect was still expected.
+  void replayPendingCardDrafts();
+});
 export const syncing = writable(false);
 /**
  * False from the moment a storage account connects until its first sync
@@ -391,12 +399,50 @@ async function loadItems() {
 // loadItems, where a concurrent getAll() could read the pre-write cache and
 // then merge that stale snapshot over the replayed item in the store.
 let draftReplay: Promise<void> | null = null;
+const DRAFT_REPLAY_SYNC_WAIT_MS = 8000;
+
+/**
+ * Wait until a connected session has finished its first sync, so recovery
+ * builds on the server's copy of each card rather than a stale cache.
+ * Resolves anyway after a timeout, or if the account disconnects.
+ */
+function waitForDraftReplaySync(): Promise<void> {
+  if (!get(connected) || get(syncedThisSession)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    let stopConnected = () => {};
+    let stopSynced = () => {};
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stopConnected();
+      stopSynced();
+      resolve();
+    };
+    const timer = setTimeout(finish, DRAFT_REPLAY_SYNC_WAIT_MS);
+    stopConnected = connected.subscribe((isConnected) => {
+      if (!isConnected) finish();
+    });
+    stopSynced = syncedThisSession.subscribe((synced) => {
+      if (synced) finish();
+    });
+  });
+}
+
 function replayPendingCardDrafts(): Promise<void> {
   if (typeof localStorage === 'undefined') return Promise.resolve();
   if (draftReplay) return draftReplay;
-  draftReplay = replayCardDrafts(get(items), localStorage, (item) =>
-    storeItem(item),
-  )
+  draftReplay = (async () => {
+    if (listCardDraftIds(localStorage).length === 0) return;
+    // A stored session reconnects after the cached load. Replaying then
+    // would write against yesterday's card and drop the draft before the
+    // server's newer copy arrives.
+    if (!get(connected) && awaitingSessionReconnect) return;
+    await waitForDraftReplaySync();
+    flushPendingItemChanges();
+    await replayCardDrafts(get(items), localStorage, (item) => storeItem(item));
+  })()
     .then(() => undefined)
     .catch((e) => console.error('[inbox] card draft replay failed:', e))
     .finally(() => {
@@ -650,6 +696,7 @@ rs.on('error', (e: unknown) => {
 let awaitingFirstSync = false;
 
 rs.on('connected', async () => {
+  awaitingSessionReconnect = false;
   awaitingFirstSync = true;
   syncedThisSession.set(false);
   storageReachable.set(true);
@@ -675,6 +722,7 @@ rs.on('connected', async () => {
 });
 
 rs.on('disconnected', () => {
+  awaitingSessionReconnect = false;
   startup.sessionSettled();
   stopSyncIndicator();
   storageReachable.set(true);

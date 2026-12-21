@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { BookmarkItem, ImageItem } from '@inbox-rs/rs-module';
+import type { BookmarkItem, ImageItem, InboxItem } from '@inbox-rs/rs-module';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,7 +22,11 @@ const { storeItem, updateItem, stored } = vi.hoisted(() => {
 
 vi.mock('../lib/stores', () => ({ updateItem }));
 
-import { cardDraftKey, createCardDraft } from '../lib/card-draft';
+import {
+  cardDraftKey,
+  createCardDraft,
+  writeCardDraft,
+} from '../lib/card-draft';
 import Harness from './CardInlineEditor.harness.svelte';
 import CardInlineEditor from './CardInlineEditor.svelte';
 
@@ -93,6 +97,38 @@ describe('CardInlineEditor autosave', () => {
     expect(
       (host.querySelector('[aria-label="Title"]') as HTMLInputElement).value,
     ).toBe('Recovered after refresh');
+  });
+
+  it('does not write a recovered draft over a field changed on another device', async () => {
+    const note: InboxItem = {
+      id: 'note-recover',
+      type: 'note',
+      title: 'Original',
+      body: 'Old body',
+      createdAt: '2026-08-01T10:00:00.000Z',
+    };
+    const baseline = createCardDraft(note);
+    writeCardDraft(
+      { ...baseline, title: 'Typed before the tab closed' },
+      localStorage,
+      baseline,
+    );
+    const elsewhere = { ...note, body: 'Rewritten on another device' };
+    stored.set(note.id, elsewhere);
+    component = mount(CardInlineEditor, {
+      target: host,
+      props: { item: elsewhere },
+    });
+    flushSync();
+
+    await new Promise((resolve) => setTimeout(resolve, 750));
+
+    expect(storeItem).toHaveBeenCalledWith({
+      ...elsewhere,
+      title: 'Typed before the tab closed',
+      description: undefined,
+    });
+    expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull();
   });
 
   it('keeps compact bookmark fields from stretching the preview layout', () => {
