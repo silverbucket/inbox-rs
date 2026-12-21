@@ -71,9 +71,15 @@
   // the save on destroy must not depend on it.
   let currentItem = initialItem;
   const recovered = readCardDraft(initialItem, localStorage);
-  let draft = $state(recovered ?? createCardDraft(initialItem));
+  let draft = $state(recovered?.draft ?? createCardDraft(initialItem));
+  // The baseline is the card as it stood when these edits began, not the
+  // copy on screen now: another device may have changed a field this draft
+  // never touched, and treating today's card as the baseline would write
+  // the draft's older value back over that change.
   let syncedDraft = $state<CardDraft>(
-    untrack(() => structuredClone(createCardDraft(initialItem))),
+    untrack(() =>
+      structuredClone(recovered?.baseline ?? createCardDraft(initialItem)),
+    ),
   );
   let revision = recovered ? 1 : 0;
   let persistedRevision = 0;
@@ -112,7 +118,7 @@
   function scheduleSave() {
     revision += 1;
     status = 'pending';
-    writeCardDraft(draft, localStorage);
+    writeCardDraft(draft, localStorage, $state.snapshot(syncedDraft));
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void persist().catch(() => {}), 700);
   }
@@ -249,7 +255,7 @@
   function noteExternalDraftChange() {
     revision += 1;
     status = 'pending';
-    writeCardDraft(draft, localStorage);
+    writeCardDraft(draft, localStorage, $state.snapshot(syncedDraft));
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void persist().catch(() => {}), 700);
   }

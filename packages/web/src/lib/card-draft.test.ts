@@ -30,9 +30,17 @@ describe('card drafts', () => {
     draft.body = 'Recovered body';
     writeCardDraft(draft, localStorage);
 
-    expect(readCardDraft(note, localStorage)).toEqual(draft);
+    expect(readCardDraft(note, localStorage)).toEqual({ draft });
     clearCardDraft(note.id, localStorage);
     expect(localStorage.getItem(cardDraftKey(note.id))).toBeNull();
+  });
+
+  it('stores the baseline the edits were measured against', () => {
+    const baseline = createCardDraft(note);
+    const draft = { ...baseline, title: 'Edited title' };
+    writeCardDraft(draft, localStorage, baseline);
+
+    expect(readCardDraft(note, localStorage)).toEqual({ draft, baseline });
   });
 
   it('ignores malformed and mismatched drafts', () => {

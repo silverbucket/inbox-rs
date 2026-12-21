@@ -111,23 +111,32 @@ export function listCardDraftIds(
   return ids;
 }
 
+function isCardDraft(
+  value: unknown,
+  item: Pick<InboxItem, 'id' | 'type'>,
+): value is CardDraft {
+  if (!value || typeof value !== 'object') return false;
+  const draft = value as Partial<CardDraft>;
+  return (
+    draft.id === item.id &&
+    draft.type === item.type &&
+    typeof draft.title === 'string' &&
+    typeof draft.description === 'string'
+  );
+}
+
 export function readCardDraft(
   item: InboxItem,
   storage: Pick<Storage, 'getItem'>,
-): CardDraft | null {
+): { draft: CardDraft; baseline?: CardDraft } | null {
   try {
     const raw = storage.getItem(cardDraftKey(item.id));
     if (!raw) return null;
-    const draft = JSON.parse(raw) as Partial<CardDraft>;
-    if (
-      draft.id !== item.id ||
-      draft.type !== item.type ||
-      typeof draft.title !== 'string' ||
-      typeof draft.description !== 'string'
-    ) {
-      return null;
-    }
-    return draft as CardDraft;
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    if (!isCardDraft(stored, item)) return null;
+    const { baseline, ...fields } = stored;
+    const draft = fields as CardDraft;
+    return isCardDraft(baseline, item) ? { draft, baseline } : { draft };
   } catch {
     return null;
   }
@@ -136,9 +145,13 @@ export function readCardDraft(
 export function writeCardDraft(
   draft: CardDraft,
   storage: Pick<Storage, 'setItem'>,
+  baseline?: CardDraft,
 ): void {
   try {
-    storage.setItem(cardDraftKey(draft.id), JSON.stringify(draft));
+    storage.setItem(
+      cardDraftKey(draft.id),
+      JSON.stringify(baseline ? { ...draft, baseline } : draft),
+    );
   } catch {
     // Storage can be disabled or full. Autosave still proceeds normally.
   }

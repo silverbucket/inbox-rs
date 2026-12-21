@@ -1,6 +1,7 @@
 import type { InboxItem } from '@inbox-rs/rs-module';
 import {
   applyCardDraft,
+  applyCardEdits,
   clearCardDraft,
   createCardDraft,
   draftsEqual,
@@ -22,6 +23,12 @@ import {
  * not be in this load (cached mode before connect), and the editor will
  * still restore the draft if the card is opened later.
  *
+ * A draft records the card as it stood when editing began. Recovery writes
+ * only the fields the user changed since then, so a title typed on this
+ * device does not put an older body back over a newer one from another
+ * device. Drafts written before that baseline was stored still apply every
+ * field, matching the previous recovery.
+ *
  * Resolves to the number of drafts written to storage.
  */
 export async function replayCardDrafts(
@@ -33,19 +40,23 @@ export async function replayCardDrafts(
   for (const id of listCardDraftIds(storage)) {
     const item = items[id];
     if (!item) continue;
-    const draft = readCardDraft(item, storage);
-    if (!draft) {
+    const recovered = readCardDraft(item, storage);
+    if (!recovered) {
       // Malformed or for a different card shape — nothing recoverable.
       clearCardDraft(id, storage);
       continue;
     }
-    if (draftsEqual(draft, createCardDraft(item))) {
-      // Already persisted; the clear just lost the race with the unload.
+    const { draft, baseline } = recovered;
+    const next = baseline
+      ? applyCardEdits(item, draft, baseline)
+      : applyCardDraft(item, draft);
+    if (draftsEqual(createCardDraft(next), createCardDraft(item))) {
+      // The stored card already has every field this draft would change.
       clearCardDraft(id, storage);
       continue;
     }
     try {
-      await store(applyCardDraft(item, draft));
+      await store(next);
       clearCardDraft(id, storage);
       written += 1;
     } catch (error) {
