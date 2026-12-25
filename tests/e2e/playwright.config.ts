@@ -20,16 +20,15 @@ const WEB_ORIGIN = process.env.WEB_ORIGIN ?? 'http://localhost:4173';
  * preview rather than the dev server because PWA behaviour (manifest,
  * asset paths, build-time defines) only matches reality after `vite build`.
  *
- * Workers are pinned to 1 — multiple workers would race each other on
- * the shared per-worker Armadietto user fixture. The whole suite runs in
- * ~25 s on a developer laptop, so the parallelism gain isn't worth the
- * fixture complexity.
+ * Spec files run in parallel. Each worker signs up its own Armadietto user, so
+ * workers never share storage. Tests within a file share that user and stay in
+ * order. CI also splits the suite across jobs with `--shard`.
  */
 export default defineConfig({
   testDir: '.',
   testMatch: ['desktop/*.spec.ts', 'mobile/*.spec.ts'],
   fullyParallel: false,
-  workers: 1,
+  workers: process.env.CI ? 2 : 6,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
     ? [['github'], ['html', { open: 'never' }], ['list']]
