@@ -99,7 +99,8 @@ source of truth.
 
 ## CI
 
-`.github/workflows/ci.yml` runs the full suite on every PR. The release
+`.github/workflows/ci.yml` runs the full suite on every PR, split across four
+jobs. The release
 workflow (`release.yml`) depends on the CI workflow's success before
 publishing — see the `needs:` chain there. Failures upload the
 `playwright-report/` and `test-results/` directories so traces can be
