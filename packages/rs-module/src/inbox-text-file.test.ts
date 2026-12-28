@@ -27,15 +27,37 @@ describe('inbox text files', () => {
     expect(await inbox.getTextFile('files/a.article.md')).toBe(TEXT);
   });
 
-  it('keeps Latin-1 text the binary recovery in getFile would corrupt', async () => {
-    // Valid UTF-8 whose every character is below U+0100 looks, to
-    // `getFile`, like a legacy binary string and is rewritten.
+  it('keeps Latin-1 text when getFile reads a textual type', async () => {
+    // Valid UTF-8 whose every character is below U+0100 looks like a
+    // legacy binary string. Text types must keep the original bytes.
     const latin = 'Café crème';
     const bytes = new TextEncoder().encode(latin).buffer;
-    const { inbox } = inboxReturning(bytes);
+    const client = {
+      declareType: () => undefined,
+      getFile: vi.fn(async () => ({ data: bytes, contentType: 'text/plain' })),
+      storeFile: vi.fn(async () => undefined),
+    };
+    const inbox = InboxModule.builder(
+      client as unknown as Parameters<typeof InboxModule.builder>[0],
+    ).exports;
     expect(await inbox.getTextFile('files/a.article.md')).toBe(latin);
-    const viaGetFile = await inbox.getFile('files/a.article.md');
-    expect(new TextDecoder().decode(viaGetFile?.data)).not.toBe(latin);
+    const viaGetFile = await inbox.getFile('files/a.txt');
+    expect(new TextDecoder().decode(viaGetFile?.data)).toBe(latin);
+  });
+
+  it('keeps decoded Unicode text that remotestoragejs returns as a string', async () => {
+    const client = {
+      declareType: () => undefined,
+      getFile: vi.fn(async () => ({
+        data: '日本語メモ',
+        contentType: 'text/plain; charset=utf-8',
+      })),
+    };
+    const inbox = InboxModule.builder(
+      client as unknown as Parameters<typeof InboxModule.builder>[0],
+    ).exports;
+    const file = await inbox.getFile('files/notes.txt');
+    expect(new TextDecoder().decode(file?.data)).toBe('日本語メモ');
   });
 
   it('reports a missing file as undefined', async () => {

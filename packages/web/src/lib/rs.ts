@@ -111,8 +111,8 @@ rs.caching.set('/inbox/files/', 'SEEN');
  * The bytes are passed through `recoverLegacyBinaryStringEncoding` to repair
  * files that were uploaded by the v1.8-and-earlier store path, which sent
  * the file body to the server as a UTF-8-encoded binary string. New uploads
- * are raw binary and pass through unchanged. See the helper's JSDoc for the
- * detection invariant.
+ * are raw binary and pass through unchanged. Text types keep genuine UTF-8
+ * whose only non-ASCII characters are Latin-1. See the helper's JSDoc.
  */
 export async function fetchFileWithAuth(
   href: string,
@@ -138,6 +138,7 @@ export async function fetchFileWithAuth(
           'application/octet-stream';
         const buffer = recoverLegacyBinaryStringEncoding(
           await readArrayBufferWithProgress(resp, touch),
+          cleanType,
         );
         return URL.createObjectURL(new Blob([buffer], { type: cleanType }));
       },

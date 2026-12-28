@@ -1,7 +1,4 @@
-import {
-  legacyBinaryStringToArrayBuffer,
-  recoverLegacyBinaryStringEncoding,
-} from './legacy/binary-recovery.js';
+import { fileBodyToArrayBuffer } from './legacy/binary-recovery.js';
 import { legacySchemas, migrator } from './migrations.js';
 import {
   appConfigSchema,
@@ -32,7 +29,10 @@ import type {
 } from './types.js';
 import type { MigrateResult } from './vendor/rs-migrate.js';
 
-export { recoverLegacyBinaryStringEncoding } from './legacy/binary-recovery.js';
+export {
+  fileBodyToArrayBuffer,
+  recoverLegacyBinaryStringEncoding,
+} from './legacy/binary-recovery.js';
 export type {
   ArticleFetchCode,
   DownloadedImage,
@@ -433,13 +433,9 @@ const InboxModule = {
             | undefined;
           if (!file?.data) return undefined;
           const mimeType = file.mimeType || file.contentType || '';
-          // Both branches are no-ops for correctly-uploaded files; they
-          // recover bytes from the v1.8-and-earlier store path. See
-          // `legacy/binary-recovery.ts` for the detection invariant.
-          const data =
-            typeof file.data === 'string'
-              ? legacyBinaryStringToArrayBuffer(file.data)
-              : recoverLegacyBinaryStringEncoding(file.data);
+          // Recover bytes from the v1.8-and-earlier store path without
+          // rewriting genuine UTF-8 text. See `legacy/binary-recovery.ts`.
+          const data = fileBodyToArrayBuffer(file.data, mimeType);
           return { data, mimeType };
         },
 

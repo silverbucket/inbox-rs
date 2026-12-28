@@ -273,6 +273,30 @@ describe('fetchFileWithAuth', () => {
     expect(new Uint8Array(recoveredBuf)).toEqual(original);
   });
 
+  it('keeps genuine UTF-8 text whose accents are Latin-1', async () => {
+    const original = new TextEncoder().encode('Café crème');
+    mockFetch.mockResolvedValue(
+      makeResponse({
+        contentType: 'text/plain; charset=utf-8',
+        body: original.buffer.slice(
+          original.byteOffset,
+          original.byteOffset + original.byteLength,
+        ),
+      }),
+    );
+
+    await fetchFileWithAuth(
+      'https://storage.5apps.com/user',
+      'my-token',
+      'files/notes.txt',
+      'text/plain',
+    );
+
+    expect(lastCreatedBlob).toBeTruthy();
+    const result = new Uint8Array(await lastCreatedBlob?.arrayBuffer());
+    expect(result).toEqual(original);
+  });
+
   it('passes through correctly-uploaded binary files unchanged', async () => {
     const raw = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]); // raw JPEG header
 
@@ -349,6 +373,18 @@ describe('recoverLegacyBinaryStringEncoding', () => {
       ascii.buffer.slice(ascii.byteOffset, ascii.byteOffset + ascii.byteLength),
     );
     expect(new Uint8Array(result)).toEqual(ascii);
+  });
+
+  it('keeps genuine UTF-8 text whose accents are Latin-1 when the type is textual', () => {
+    const original = new TextEncoder().encode('Café crème');
+    const result = recoverLegacyBinaryStringEncoding(
+      original.buffer.slice(
+        original.byteOffset,
+        original.byteOffset + original.byteLength,
+      ),
+      'text/plain',
+    );
+    expect(new Uint8Array(result)).toEqual(original);
   });
 
   it('does not touch real UTF-8 text containing non-Latin1 chars', () => {
