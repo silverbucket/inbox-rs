@@ -10,6 +10,7 @@ import {
   readArrayBufferWithProgress,
 } from './network';
 import { beginOAuthAuthorization, guardOAuthCallback } from './oauth-state';
+import { speedUpStorage } from './rs-speed';
 import { serializeCacheWrites } from './rs-write-lock';
 
 /**
@@ -65,6 +66,7 @@ const rs = new RemoteStorage({
 
 // A write landing mid-push would otherwise be dropped by the library (#329).
 serializeCacheWrites(rs);
+speedUpStorage(rs);
 
 // The library forwards OAuth state but does not validate it on return.
 // Capture a per-tab nonce for every authorization redirect, including reconnect.
